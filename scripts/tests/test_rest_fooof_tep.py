@@ -28,9 +28,9 @@ from scipy import signal
 from fooof import FOOOF
 
 
-MODULE = Path(os.environ.get("REST_FEATURE_MODULE", str(Path(__file__).resolve().parents[1]/"tmspath_utils_rest.py")))
-TEP_MODULE = Path(os.environ.get("TEP_FEATURE_MODULE", str(MODULE.with_name("tmspath_utils.py"))))
-sys.path.insert(0, str(MODULE.parent))
+MODULE = Path(os.environ.get("REST_FEATURE_MODULE", str(Path(__file__).resolve().parents[1] / "rest" / "tmspath_utils_rest.py")))
+TEP_MODULE = Path(os.environ.get("TEP_FEATURE_MODULE", str(MODULE.parents[1] / "tep" / "tmspath_utils.py")))
+sys.path.insert(0, str(MODULE.parents[1]))
 TEP_COLUMNS = ["channel", "channel_index", "intercept", "slope", "fiterror", "r2", "n_resonances"]
 
 

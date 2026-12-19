@@ -68,7 +68,7 @@ from fooof.sim.gen import gen_power_spectrum
 from fooof.sim.utils import set_random_seed
 from fooof.plts.spectra import plot_spectra
 from fooof.plts.annotate import plot_annotated_model
-import tmspath_utils_adj
+from common import tmspath_utils_adj
 
 
 def import_modules():
@@ -158,7 +158,7 @@ def import_modules():
     # ===============================
     # User-defined functions
     # ===============================
-    import tmspath_utils as tmsu
+    from tep import tmspath_utils as tmsu
     
     # ===============================
     # Init: date, timer, json
@@ -355,7 +355,7 @@ def load_pipeline_version(version_file=None):
     from pathlib import Path
 
     if version_file is None:
-        version_file=Path(__file__).resolve().parent/"TMSpathPipeline_versions.txt"
+        version_file=Path(__file__).resolve().parents[1]/"TMSpathPipeline_versions.txt"
     else:
         version_file=Path(version_file).expanduser().resolve()
 
@@ -2111,7 +2111,7 @@ def computeBasicSteps(raw,events,json_data,experiment_dir,sub,FIGSIZE=(13,6),com
     if eeg_type!="rest":
         raise ValueError(
             "Questa computeBasicSteps è REST-only. "
-            "Per TEP usa tmspath_utils.py."
+            "Per TEP usa tep/tmspath_utils.py."
         )
 
     print(f"🧠 [{sub}] REST basic pipeline: raw continuum")
@@ -2653,7 +2653,7 @@ def computeBasicSteps_20072026(raw,events,json_data,experiment_dir,sub,
     if eeg_type!="rest":
         raise ValueError(
             "Questa computeBasicSteps è REST-only. "
-            "Per TEP usa tmspath_utils.py."
+            "Per TEP usa tep/tmspath_utils.py."
         )
 
     print(f"🧠 [{sub}] REST basic pipeline: raw continuum only")
@@ -2777,7 +2777,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
     import matplotlib.pyplot as plt
     from pathlib import Path
     import mne
-    from tmspath_utils_rest import loadASCII, loadEDF
+    from rest.tmspath_utils_rest import loadASCII, loadEDF
     json_data, experiment_dir, sub = directorySetup(json_data)
     
     experiment_dir=json_data["experiment_dir"]
@@ -2910,7 +2910,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
         if ch_types:
             raw.set_channel_types(ch_types)
     
-        montage_df=pd.read_csv("./outputFile.csv")
+        montage_df=pd.read_csv(Path(__file__).resolve().parents[1] / "outputFile.csv")
     
         scale=0.095-0.005
         ch_pos={}
@@ -3315,7 +3315,7 @@ def load_and_prepare_raw_data_20072026(fileName, json_data, experiment_dir, sub)
     import matplotlib.pyplot as plt
     from pathlib import Path
     import mne
-    from tmspath_utils_rest import loadASCII, loadEDF
+    from rest.tmspath_utils_rest import loadASCII, loadEDF
     json_data, experiment_dir, sub = directorySetup(json_data)
     
     experiment_dir=json_data["experiment_dir"]
@@ -3437,7 +3437,7 @@ def load_and_prepare_raw_data_20072026(fileName, json_data, experiment_dir, sub)
             if ch_types:
                 raw.set_channel_types(ch_types)
 
-            df = pd.read_csv("./outputFile.csv")
+            df = pd.read_csv(Path(__file__).resolve().parents[1] / "outputFile.csv")
             scale = 0.095-0.005
             ch_pos = {}
             
@@ -6948,7 +6948,7 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 def remove_tms_artifact_and_plot_psd(raw, events, json_data, experiment_dir, sub, figsize=(10, 6), subPath='1.basic', do_plot=False, ica_continuum=False):
-    from tmspath_utils_adj import tms_pulse_removal_init
+    from common.tmspath_utils_adj import tms_pulse_removal_init
 
     psd_dir = Path(experiment_dir) / subPath
     psd_dir.mkdir(parents=True, exist_ok=True)
@@ -10409,6 +10409,9 @@ def compute_rest_random_pcist_null(
             "Nessun campione valido disponibile per i trigger casuali REST."
         )
 
+    # Keep the original public module name valid for older notebooks.
+    if pcist_module_name == "tmspath_utils":
+        pcist_module_name = "tep.tmspath_utils"
     pcist_module=importlib.import_module(pcist_module_name)
 
     if not hasattr(pcist_module,"compute_pcist"):
@@ -11819,7 +11822,7 @@ def _rest_fe_pcist_config(json_data, sfreq):
     import math
     import numbers
     import numpy as np
-    from tmspath_pcist import pcist_baseline_windows
+    from common.tmspath_pcist import pcist_baseline_windows
 
     if isinstance(sfreq, bool) or not isinstance(sfreq, numbers.Real) or not math.isfinite(sfreq) or sfreq <= 0:
         raise ValueError("PCIst sfreq must be the positive finite final Raw sampling frequency")
@@ -12353,6 +12356,9 @@ def extractRestFeatures(
         )
     if feature_options is not None:
         raise ValueError("feature_options requires an explicit temporal, connectivity or spectral list.")
+    # Keep the original public module name valid for older notebooks.
+    if pcist_module_name == "tmspath_utils":
+        pcist_module_name = "tep.tmspath_utils"
     import importlib
     import json
     import shutil
@@ -13646,7 +13652,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
 
     if manualCheck:
         try:
-            import tmspath_utils_adj
+            from common import tmspath_utils_adj
 
             print(f"🖱️ Manual ICA check. Componenti pre-marcate: {ica.exclude}")
 #            ica = tmspath_utils_adj.ICApp(ica, EPOCHS.copy(), apply_baseline=True, json_data=json_data)  
@@ -13801,7 +13807,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
 
     if manualCheck:
         try:
-            import tmspath_utils_adj
+            from common import tmspath_utils_adj
             ica = tmspath_utils_adj.ICApp(ica, postICA_raw)
             postICA_clean = ica.apply(postICA_raw.copy())
         except ImportError:
@@ -13919,7 +13925,7 @@ def run_ica_filtering_v3_old_20260416(EPOCHS, json_data, experiment_dir, sub,
     # 6. Controllo manuale finale (opzionale)
     if manualCheck:
         try:
-            import tmspath_utils_adj
+            from common import tmspath_utils_adj
             ica = tmspath_utils_adj.ICApp(ica, postICA_raw)
             postICA_clean = ica.apply(postICA_raw.copy())
         except ImportError:
@@ -14263,7 +14269,7 @@ def run_ica_filtering_v2(EPOCHS, n_components=None, manualCheck=True, threshold_
     # 6. Controllo manuale finale
     if manualCheck:
         try:
-            import tmspath_utils_adj
+            from common import tmspath_utils_adj
             ica = tmspath_utils_adj.ICApp(ica, postICA_raw)
             postICA_clean = ica.apply(postICA_raw.copy())
         except ImportError:

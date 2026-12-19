@@ -23,9 +23,9 @@ import unittest
 
 MODULE_PATH = Path(os.environ.get(
     "REST_FEATURE_MODULE",
-    str(Path(__file__).resolve().parents[1] / "tmspath_utils_rest.py"),
+    str(Path(__file__).resolve().parents[1] / "rest" / "tmspath_utils_rest.py"),
 ))
-sys.path.insert(0, str(MODULE_PATH.parent))
+sys.path.insert(0, str(MODULE_PATH.parents[1]))
 
 
 def load_selected_api():

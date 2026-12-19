@@ -21,8 +21,8 @@ import numpy as np
 
 
 MODULE = Path(os.environ.get(
-    "REST_FEATURE_MODULE", str(Path(__file__).resolve().parents[1] / "tmspath_utils_rest.py")))
-sys.path.insert(0, str(MODULE.parent))
+    "REST_FEATURE_MODULE", str(Path(__file__).resolve().parents[1] / "rest" / "tmspath_utils_rest.py")))
+sys.path.insert(0, str(MODULE.parents[1]))
 
 
 def load_api():

@@ -22,10 +22,10 @@ import numpy as np
 
 MODULE = Path(os.environ.get(
     "REST_FEATURE_MODULE",
-    str(Path(__file__).resolve().parents[1] / "tmspath_utils_rest.py"),
+    str(Path(__file__).resolve().parents[1] / "rest" / "tmspath_utils_rest.py"),
 ))
-sys.path.insert(0, str(MODULE.parent))
-from tmspath_pcist import pcist_baseline_windows
+sys.path.insert(0, str(MODULE.parents[1]))
+from common.tmspath_pcist import pcist_baseline_windows
 
 
 def load_api():

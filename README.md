@@ -130,6 +130,25 @@ The EEG and resting-state workflow includes:
 - generation of control and null distributions;
 - comparison between resting-state and TMS-evoked measures.
 
+## Running the notebooks
+
+Start Jupyter in `scripts/` and open the REST or TEP notebook there. Both notebooks use the same channel montage (`outputFile.csv`) and version history (`TMSpathPipeline_versions.txt`). Restart existing kernels after updating the pipeline.
+
+| Package under `scripts/` | Contents |
+| --- | --- |
+| `rest/` | REST preprocessing and the [61-feature profile](scripts/REST61.md) |
+| `tep/` | TEP preprocessing and feature extraction |
+| `common/` | Shared ICA, plotting and PCIst helpers |
+| `tests/` | Automated checks |
+
+For older notebooks, update the imports while keeping the same aliases.
+
+```python
+from rest import tmspath_utils_rest as tmsr
+from tep import tmspath_utils as tmsu
+from common import tmspath_utils_adj, tmspath_pcist
+```
+
 ## Reproducibility
 
 TMSpath stores the main parameters and outputs of each analysis in recording-specific JSON files.

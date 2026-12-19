@@ -241,7 +241,7 @@ PCIst resta `rest-pcist-3.2`; liste e flag del notebook sono invariati.
 
 ## REST-PCIst: medie di trial, baseline primaria e sweep
 
-L'aggiornamento del **09/12/2026** usa `tmspath_pcist.py` per condividere tra
+L'aggiornamento del **09/12/2026** usa `common/tmspath_pcist.py` per condividere tra
 REST e TEP la griglia delle baseline entro i limiti richiesti. Le due pipeline
 leggono le stesse chiavi `pcist_*` e chiamano separatamente lo stesso core
 originale `calc_PCIst`. Il notebook corrente fissa **100 trial per media e

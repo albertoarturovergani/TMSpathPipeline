@@ -283,7 +283,7 @@ def _rest_fe_pcist_config(json_data, sfreq):
     import math
     import numbers
     import numpy as np
-    from tmspath_pcist import pcist_baseline_windows
+    from common.tmspath_pcist import pcist_baseline_windows
 
     if isinstance(sfreq, bool) or not isinstance(sfreq, numbers.Real) or not math.isfinite(sfreq) or sfreq <= 0:
         raise ValueError("PCIst sfreq must be the positive finite final Raw sampling frequency")

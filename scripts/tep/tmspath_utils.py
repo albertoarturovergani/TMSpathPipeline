@@ -68,7 +68,7 @@ from fooof.sim.gen import gen_power_spectrum
 from fooof.sim.utils import set_random_seed
 from fooof.plts.spectra import plot_spectra
 from fooof.plts.annotate import plot_annotated_model
-import tmspath_utils_adj
+from common import tmspath_utils_adj
 
 
 def import_modules():
@@ -158,7 +158,7 @@ def import_modules():
     # ===============================
     # User-defined functions
     # ===============================
-    import tmspath_utils as tmsu
+    from tep import tmspath_utils as tmsu
     
     # ===============================
     # Init: date, timer, json
@@ -970,7 +970,7 @@ def load_pipeline_version(version_file=None):
     from pathlib import Path
 
     if version_file is None:
-        version_file=Path(__file__).resolve().parent/"TMSpathPipeline_versions.txt"
+        version_file=Path(__file__).resolve().parents[1]/"TMSpathPipeline_versions.txt"
     else:
         version_file=Path(version_file).expanduser().resolve()
 
@@ -1284,7 +1284,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
     import matplotlib.pyplot as plt
     from pathlib import Path
     import mne
-    from tmspath_utils import loadASCII, loadEDF  # definizioni esterne
+    from tep.tmspath_utils import loadASCII, loadEDF  # definizioni esterne
 
     json_data, experiment_dir, sub = directorySetup(json_data)
 
@@ -1437,7 +1437,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
             if ch_types:
                 raw.set_channel_types(ch_types)
 
-            df = pd.read_csv("./outputFile.csv")
+            df = pd.read_csv(Path(__file__).resolve().parents[1] / "outputFile.csv")
             scale = 0.095-0.005
             ch_pos = {}
             for _, row in df.iterrows():
@@ -1646,7 +1646,7 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 def remove_tms_artifact_and_plot_psd(raw, events, json_data, experiment_dir, sub, figsize=(10, 6), subPath='1.basic', do_plot=False, ica_continuum=False):
-    from tmspath_utils_adj import tms_pulse_removal_init
+    from common.tmspath_utils_adj import tms_pulse_removal_init
 
     psd_dir = Path(experiment_dir) / subPath
     psd_dir.mkdir(parents=True, exist_ok=True)
@@ -8410,7 +8410,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
 
     if manualCheck:
         try:
-            import tmspath_utils_adj
+            from common import tmspath_utils_adj
 
             print(f"🖱️ Manual ICA check. Componenti pre-marcate: {ica.exclude}")
             ica = tmspath_utils_adj.ICApp(
