@@ -1,0 +1,353 @@
+{
+  "method_version": "rest-selected-report61-20261217-hp01",
+  "candidate_feature_count": 61,
+  "candidate_features": [
+    "conn|average|alpha|imcoh_abs|global_roi",
+    "conn|average|alpha|wpli2_debiased|global_roi",
+    "conn|average|beta|imcoh_abs|global_roi",
+    "conn|average|beta|wpli2_debiased|global_roi",
+    "conn|average|delta|imcoh_abs|global_roi",
+    "conn|average|delta|wpli2_debiased|global_roi",
+    "conn|average|gamma|imcoh_abs|global_roi",
+    "conn|average|gamma|wpli2_debiased|global_roi",
+    "conn|average|theta|imcoh_abs|global_roi",
+    "conn|average|theta|wpli2_debiased|global_roi",
+    "conn|csd|alpha|imcoh_abs|global_roi",
+    "conn|csd|alpha|wpli2_debiased|global_roi",
+    "conn|csd|beta|imcoh_abs|global_roi",
+    "conn|csd|beta|wpli2_debiased|global_roi",
+    "conn|csd|delta|imcoh_abs|global_roi",
+    "conn|csd|delta|wpli2_debiased|global_roi",
+    "conn|csd|gamma|imcoh_abs|global_roi",
+    "conn|csd|gamma|wpli2_debiased|global_roi",
+    "conn|csd|theta|imcoh_abs|global_roi",
+    "conn|csd|theta|wpli2_debiased|global_roi",
+    "corrected_power|alpha",
+    "corrected_power|beta",
+    "corrected_power|delta",
+    "corrected_power|gamma",
+    "corrected_power|theta",
+    "fooof|exponent",
+    "fooof|offset",
+    "lz|mean",
+    "peak_bw|alpha",
+    "peak_bw|beta",
+    "peak_bw|delta",
+    "peak_bw|gamma",
+    "peak_bw|theta",
+    "peak_cf|alpha",
+    "peak_cf|beta",
+    "peak_cf|delta",
+    "peak_cf|gamma",
+    "peak_cf|theta",
+    "peak_pw|alpha",
+    "peak_pw|beta",
+    "peak_pw|delta",
+    "peak_pw|gamma",
+    "peak_pw|theta",
+    "relative_power|alpha",
+    "relative_power|beta",
+    "relative_power|delta",
+    "relative_power|gamma",
+    "relative_power|theta",
+    "rest_pcist|mean",
+    "rest_pcist|std",
+    "temporal|acf_decay_1e_s",
+    "temporal|hjorth_complexity",
+    "temporal|hjorth_mobility_per_s",
+    "temporal|permutation_entropy_m5_delay2",
+    "temporal|rms_robust_variability",
+    "temporal|sample_entropy_m2_r02",
+    "rest_pcist|sx|mean",
+    "rest_pcist|sx|std",
+    "rest_pcist|dx|mean",
+    "rest_pcist|dx|std",
+    "rest_pcist|delta|mean"
+  ],
+  "counts": {
+    "spectral": 27,
+    "connectivity": 20,
+    "temporal": 14
+  },
+  "derived_features": [
+    "rest_pcist|sx|mean",
+    "rest_pcist|sx|std",
+    "rest_pcist|dx|mean",
+    "rest_pcist|dx|std",
+    "rest_pcist|delta|mean"
+  ],
+  "band_definitions_hz": {
+    "delta": [
+      1,
+      4
+    ],
+    "theta": [
+      4,
+      8
+    ],
+    "alpha": [
+      8,
+      13
+    ],
+    "beta": [
+      13,
+      30
+    ],
+    "gamma": [
+      30,
+      40
+    ]
+  },
+  "fooof": {
+    "sfreq_hz": 128,
+    "window": "hamming",
+    "window_seconds": 4,
+    "nperseg": 512,
+    "overlap_fraction": 0.5,
+    "nfft": 1024,
+    "grid_hz": 0.125,
+    "fit_min_hz": 1,
+    "fit_max_hz": 40,
+    "aperiodic_mode": "fixed",
+    "psd_units": "uV^2/Hz",
+    "fooof_version": "1.1.1"
+  },
+  "power": {
+    "sfreq_hz": 128,
+    "fmin_hz": 1,
+    "fmax_hz": 40,
+    "window": "hamming",
+    "window_seconds": 4,
+    "nperseg": 512,
+    "nfft": 1024,
+    "overlap_fraction": 0.5,
+    "grid_hz": 0.125,
+    "denominator_hz": [
+      1,
+      40
+    ],
+    "aggregation": "Integral of channel-mean PSD in band divided by its integral over 1–40 Hz"
+  },
+  "connectivity": {
+    "sfreq": 128,
+    "bandpass_hz": [
+      1,
+      40
+    ],
+    "filter": "Butterworth SOS, forward and reverse per valid segment",
+    "order": 4,
+    "epoch_seconds": 8,
+    "n_epochs": 10,
+    "missing_policy": "With fewer than 10 eligible epochs or an empty ROI, retain the 61 keys, set the 20 connectivity values to null and record why. Other calculation errors propagate.",
+    "edge_seconds": 4,
+    "epoch_selection": "10 equally spaced indices among valid non-overlapping epochs (np.linspace dtype=int)",
+    "references": [
+      "average",
+      "csd"
+    ],
+    "mode": "fourier",
+    "metrics": [
+      "imcoh_abs",
+      "wpli2_debiased"
+    ],
+    "aggregation": "Unweighted mean across the 15 unique pairs of ROI averages",
+    "roi_members": {
+      "F-SX": [
+        "F7",
+        "F3",
+        "FC1",
+        "FC5"
+      ],
+      "F-DX": [
+        "F8",
+        "F4",
+        "FC2",
+        "FC6"
+      ],
+      "C-SX": [
+        "C3",
+        "CP1",
+        "CP5"
+      ],
+      "C-DX": [
+        "C4",
+        "CP2",
+        "CP6"
+      ],
+      "P-SX": [
+        "T5",
+        "P3",
+        "PO3"
+      ],
+      "P-DX": [
+        "T6",
+        "P4",
+        "PO4"
+      ]
+    }
+  },
+  "pcist_delta": {
+    "feature": "feat.rest_pcist|delta|mean",
+    "formula": "feat.rest_pcist|sx|mean - feat.rest_pcist|dx|mean",
+    "units": "dimensionless",
+    "precision": "Subtract the two lateral means in binary64 without rounding.",
+    "positive": "SX > DX",
+    "negative": "SX < DX",
+    "aggregation": "100 paired replicates, all valid zeros included",
+    "dependency": "Deterministic linear combination of the two lateral means."
+  },
+  "pcist": {
+    "label": "PCIst REST SX/DX, canali omologhi",
+    "scope": "Side-specific calculations on the same averaged epochs and with the same common reference as the global primary PCIst. No hemisphere-specific average reference.",
+    "channels": "Only both-valid homologous pairs. Exclude active, historical and interpolated bad channels and midline before hemisphere-specific PCIst. Preserve channel order within each pair list.",
+    "pairs": [
+      [
+        "AF3",
+        "AF4"
+      ],
+      [
+        "F7",
+        "F8"
+      ],
+      [
+        "F3",
+        "F4"
+      ],
+      [
+        "FC5",
+        "FC6"
+      ],
+      [
+        "FC1",
+        "FC2"
+      ],
+      [
+        "T3",
+        "T4"
+      ],
+      [
+        "C3",
+        "C4"
+      ],
+      [
+        "CP5",
+        "CP6"
+      ],
+      [
+        "CP1",
+        "CP2"
+      ],
+      [
+        "T5",
+        "T6"
+      ],
+      [
+        "P3",
+        "P4"
+      ],
+      [
+        "PO3",
+        "PO4"
+      ],
+      [
+        "TP9",
+        "TP10"
+      ]
+    ],
+    "midline": [
+      "Fpz",
+      "Fz",
+      "Cz",
+      "Pz",
+      "Oz"
+    ],
+    "sfreq_hz": 4096,
+    "seed": 42,
+    "replicates": 100,
+    "epochs_per_replica": 100,
+    "sample_sd_ddof": 1,
+    "aggregation": "primary raw PCIst, zero included, no baseline sweep summarized",
+    "parameters": {
+      "tmin_ms": -400.0,
+      "tmax_ms": 400.0,
+      "baseline_ms": [
+        -150.0,
+        -10.0
+      ],
+      "response_ms": [
+        10.0,
+        300.0
+      ],
+      "correction_ms": [
+        -150.0,
+        0.0
+      ],
+      "correction_endpoint": "inclusive, matching MNE baseline convention",
+      "correction_samples": 615,
+      "baseline_window": [
+        -150.0,
+        -10.0
+      ],
+      "response_window": [
+        10.0,
+        300.0
+      ],
+      "min_snr": 1.1,
+      "k": 1.2,
+      "max_var": 99.0,
+      "n_steps": 100,
+      "embed": false,
+      "avgref": false,
+      "baseline_corr": false
+    }
+  },
+  "temporal": {
+    "lz_window_seconds": 8.0,
+    "window_seconds": 5.0,
+    "min_windows": 10,
+    "pcist_windows": 100,
+    "pcist_replicates": 100,
+    "pcist_seed": 42,
+    "pcist_max_level": 2
+  },
+  "source_signal_filter_hz": [
+    0.1,
+    45.0
+  ],
+  "candidate_scope": "The full 61-feature set before any fold-specific selection.",
+  "reproduction": "Run extractRestFeatures with profile report61 on the saved, reviewed final FIF and the matching processing parameters.",
+  "requested_eeg_filter": [
+    0.1,
+    45
+  ],
+  "bad_channel_policy": "Exclude active and historical bad channels from every feature family, including updated PCIst; do not reintroduce them through feature-stage interpolation",
+  "band_endpoint_policy": "Trapezoidal integration includes both edges. Peaks and connectivity use [lo, hi), with 40 Hz included in gamma.",
+  "connectivity_policy": "Remove bad channels before average reference and CSD. ROI lists give candidate channels. Average the retained members of each ROI.",
+  "spectrum": "Mean of Hamming periodograms on each channel within valid continuous runs. Resampling to 128 Hz. No additional average reference for these periodograms.",
+  "connectivity_analysis_bandpass_hz": [
+    1,
+    40
+  ],
+  "spectral_power_range_hz": [
+    1,
+    40
+  ],
+  "relative_power_denominator_hz": [
+    1,
+    40
+  ],
+  "versions": {
+    "numpy": "1.26.4",
+    "scipy": "1.15.2",
+    "fooof": "1.1.1",
+    "mne": "1.7.1",
+    "mne-connectivity": "0.7.0",
+    "PCIst": "0.1.15",
+    "antropy": "0.1.9",
+    "numba": "0.59.0",
+    "scikit-learn": "1.4.0",
+    "threadpoolctl": "3.2.0",
+    "matplotlib": "3.8.4"
+  },
+  "pci_author_sha256": "ef0b9dbecb2b83dadb3c525f63af83e3e147ceb92c6d24af3bc12d7070e9f0d2"
+}

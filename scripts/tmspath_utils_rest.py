@@ -3812,7 +3812,7 @@ def save_rest_ica_detailed_reports(
                 fmin=float(
                     json_data.get(
                         "l_freq",
-                        0.5
+                        0.1
                     )
                 ),
                 fmax=float(
@@ -6860,7 +6860,7 @@ def ICAprocessing_continuum(raw_clean,json_data,experiment_dir,sub,
         pickle.dump(postICA_raw,f)
 
     fig=postICA_raw.plot_psd(
-        fmin=float(json_data.get("l_freq",0.5)),
+        fmin=float(json_data.get("l_freq",0.1)),
         fmax=float(json_data.get("h_freq",45)),
         xscale="log",
         show=False
@@ -10021,7 +10021,7 @@ def ICAprocessing(file,
             pickle.dump(postICA_raw_continuum,f)
 
         fig=postICA_raw_continuum.compute_psd(
-            fmin=json_data.get("l_freq",0.5),
+            fmin=json_data.get("l_freq",0.1),
             fmax=json_data.get("h_freq",45)
         ).plot(
             show=False
@@ -10680,6 +10680,1627 @@ def compute_rest_random_pcist_null(
 
     return df,summary,distributions,json_data
 
+def getRestFeatureCatalog():
+    """Return the supported selector names and canonical output counts.
+
+    Counts refer to the five standard bands and average/CSD references.
+    A selector denotes a group of metrics, e.g. ``hjorth`` produces two values.
+    """
+    return {
+        "spectral": {
+            "fooof_aperiodic": {"n_features": 2, "description": "FOOOF exponent and offset", "aliases": ["aperiodic"]},
+            "relative_power": {"n_features": 5, "description": "Band power / total 1-40 Hz power"},
+            "corrected_power": {"n_features": 5, "description": "Linear PSD minus aperiodic background, integrated by band"},
+            "fooof_periodic": {"n_features": 15, "description": "Peak centre frequency, height and bandwidth by band", "aliases": ["peaks"]},
+            "fooof": {"n_features": 17, "description": "Both FOOOF aperiodic and periodic parameters; equivalent to both selectors above"},
+            "absolute_power": {"n_features": 5, "description": "Absolute band power in microvolt squared"},
+        },
+        "connectivity": {
+            "wpli2_debiased": {"n_features": 10, "description": "Debiased squared wPLI; five bands, two references"},
+            "imcoh": {"n_features": 10, "description": "Absolute imaginary coherency; five bands, two references", "aliases": ["imcoh_abs"]},
+            "psi": {"n_features": 10, "description": "Mean absolute Phase Slope Index over scalp ROI pairs; five bands, two references"},
+            "gc": {"n_features": 36, "description": "Left-to-right, right-to-left and net state-space GC; six bands, two references"},
+            "trgc": {"n_features": 12, "description": "Net time-reversal-corrected GC; six bands, two references"},
+        },
+        "temporal": {
+            "lz": {"n_features": 1, "description": "Mean normalized Lempel-Ziv complexity"},
+            "hjorth": {"n_features": 2, "description": "Hjorth mobility and complexity"},
+            "permutation_entropy": {"n_features": 1, "description": "Normalized order-5, delay-2 permutation entropy"},
+            "sample_entropy": {"n_features": 1, "description": "Order-2 sample entropy, normalized tolerance 0.2"},
+            "acf_decay": {"n_features": 1, "description": "First autocorrelation crossing of 1/e, in seconds"},
+            "rms_variability": {"n_features": 1, "description": "Robust variability of window RMS"},
+            "rest_pcist": {"n_features": 2, "description": "Exploratory PCIst arithmetic mean and sample standard deviation (ddof=1) across repeated means of REST epochs; no TMS trigger"},
+        },
+    }
+
+
+def _rest_fe_selection(temporal, connectivity, spectral):
+    import re
+    catalog = getRestFeatureCatalog()
+    aliases = {
+        "spectral": {"fooof_aperiodic": ["aperiodic"], "fooof_periodic": ["peaks"],
+                     "fooof": ["aperiodic", "peaks"], "aperiodic": ["aperiodic"], "peaks": ["peaks"]},
+        "connectivity": {"imcoh": ["imcoh_abs"], "imcoh_abs": ["imcoh_abs"]},
+        "temporal": {},
+    }
+    selected = {}
+    for family, values in (("spectral", spectral), ("connectivity", connectivity), ("temporal", temporal)):
+        if values is None:
+            values = []
+        if not isinstance(values, (list, tuple)) or any(not isinstance(v, str) for v in values):
+            raise TypeError(f"{family} must be a list of feature names, e.g. ['hjorth']; use [] to disable it.")
+        normalized = [re.sub(r"[\s-]+", "_", v.strip().lower()) for v in values]
+        unknown = [v for v, name in zip(values, normalized) if name not in catalog[family] and name not in aliases[family]]
+        if unknown:
+            raise ValueError(f"Unknown {family} feature(s): {unknown}. Available: {list(catalog[family])}")
+        resolved = [method for name in normalized for method in aliases[family].get(name, [name])]
+        selected[family] = list(dict.fromkeys(resolved))
+    return selected
+
+
+def _rest_fe_options(feature_options):
+    from collections.abc import Mapping
+    allowed = {
+        "spectral": {"sfreq", "window_seconds", "overlap", "nfft", "fooof_window_seconds", "fit_range", "bands", "aperiodic_mode"},
+        "connectivity": {"sfreq", "epoch_seconds", "n_epochs", "edge_seconds", "references", "bands", "gc_n_lags", "rank_tolerance", "max_condition", "roi_members"},
+        "temporal": {"lz_window_seconds", "window_seconds", "min_windows", "pcist_windows", "pcist_replicates", "pcist_seed", "pcist_max_level"},
+    }
+    if feature_options is None:
+        feature_options = {}
+    if not isinstance(feature_options, Mapping):
+        raise TypeError("feature_options must be a dictionary grouped by spectral, connectivity and temporal.")
+    if set(feature_options) - set(allowed):
+        raise ValueError(f"Unknown feature_options family: {sorted(set(feature_options) - set(allowed))}")
+    result = {}
+    for family, keys in allowed.items():
+        values = feature_options.get(family, {})
+        if not isinstance(values, Mapping):
+            raise TypeError(f"feature_options[{family!r}] must be a dictionary.")
+        unknown = set(values) - keys
+        if unknown:
+            raise ValueError(f"Unknown {family} option(s): {sorted(unknown)}. Available: {sorted(keys)}")
+        result[family] = dict(values)
+    return result
+
+
+def _rest_fe_runs(mask):
+    import numpy as np
+    edges = np.diff(np.r_[False, np.asarray(mask, dtype=bool), False].astype(int))
+    return list(zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)))
+
+
+def _rest_fe_good_raw(raw, json_data):
+    """Copy EEG channels, excluding bad channels declared in either source."""
+    import mne
+    if not isinstance(raw, mne.io.BaseRaw):
+        raise TypeError("postICA_rest must be an MNE Raw object.")
+    picks = mne.pick_types(raw.info, eeg=True, exclude=[])
+    result = raw.copy().pick(picks)
+    bad = set(raw.info.get("bads", []))
+    for key in ("bad_channels", "ICA_bad_channels_preserved"):
+        bad.update(json_data.get(key) or [])
+    names = [name for name in result.ch_names if name not in bad]
+    if not names:
+        raise ValueError("No valid EEG channels remain for REST feature extraction.")
+    return result.pick(names).load_data()
+
+
+def _rest_fe_valid_mask(raw):
+    """Keep finite unannotated samples and split at BAD/EDGE discontinuities."""
+    import numpy as np
+    data = raw.get_data(reject_by_annotation="NaN", verbose=False)
+    valid = np.isfinite(data).all(axis=0)
+    fs = float(raw.info["sfreq"])
+    for annotation in raw.annotations:
+        if str(annotation["description"]).upper().startswith(("BAD", "EDGE")):
+            onset = float(annotation["onset"]) - raw.first_time
+            start = int(round(onset * fs))
+            stop = int(round((onset + float(annotation["duration"])) * fs))
+            # A zero-duration annotation is a boundary, not a removable interval.
+            valid[max(0, start - 1):min(len(valid), max(start + 2, stop))] = False
+    return valid
+
+
+def _rest_fe_json(value):
+    import math
+    import numpy as np
+    from datetime import date, datetime
+    from pathlib import Path
+    if isinstance(value, dict):
+        return {str(k): _rest_fe_json(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list, np.ndarray)):
+        return [_rest_fe_json(v) for v in value]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value) if math.isfinite(float(value)) else None
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
+
+
+def _extract_selected_rest_features(postICA_rest, json_data, experiment_dir, sub,
+                                    temporal, connectivity, spectral, feature_options, save):
+    """Run only requested physiological metrics; leave legacy extraction separate."""
+    import csv
+    import json
+    import math
+    from datetime import datetime, timezone
+    from importlib.metadata import PackageNotFoundError, version
+    from pathlib import Path
+
+    if not isinstance(save, bool):
+        raise TypeError("save must be True or False (a boolean).")
+    selections = _rest_fe_selection(temporal, connectivity, spectral)
+    options = _rest_fe_options(feature_options)
+    # Validate the complete request before running any potentially expensive method.
+    for family in ("spectral", "connectivity"):
+        if selections[family]:
+            _rest_fe_sc_config(family, selections[family], options[family])
+    if selections["temporal"]:
+        _rest_fe_temporal_options(options["temporal"])
+    if not isinstance(json_data, dict):
+        raise TypeError("json_data must be a dictionary.")
+    if "rest_pcist" in selections["temporal"]:
+        _rest_fe_pcist_config(json_data, sfreq=postICA_rest.info["sfreq"])
+    if not isinstance(sub, str) or not sub or sub in (".", "..") or any(c in sub for c in '/\\:'):
+        raise ValueError("sub must be a non-empty subject identifier, without path separators.")
+    directory = Path(json_data.get("experiment_dir") or experiment_dir).expanduser().resolve()
+    feature_dir = directory / "5.Extra" / "FE"
+    versions = {}
+    for package in ("mne", "numpy", "scipy", "mne-connectivity", "fooof", "antropy", "PCIst"):
+        try:
+            versions[package] = version(package)
+        except PackageNotFoundError:
+            versions[package] = None
+    results = {
+        "subject": sub,
+        "analysis_type": "REST_selected_physiological_features",
+        "method_version": "rest-selected-1.6",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "feature_directory": str(feature_dir) if save else None,
+        "configuration": {"selection": selections, "options": options,
+                          "requested_selection": {"temporal": temporal, "connectivity": connectivity, "spectral": spectral}},
+        "package_versions": versions,
+        "metrics": {}, "diagnostics": {}, "warnings": [], "errors": {},
+        "files": {},
+    }
+    kernels = {"spectral": _rest_fe_spectral, "connectivity": _rest_fe_connectivity,
+               "temporal": _rest_fe_temporal}
+    for family, names in selections.items():
+        if not names:
+            results["diagnostics"][family] = {"status": "disabled"}
+            continue
+        metrics, diagnostics = kernels[family](postICA_rest, json_data, names, options[family])
+        collision = set(metrics) & set(results["metrics"])
+        if collision:
+            raise RuntimeError(f"Duplicate REST output keys: {sorted(collision)}")
+        results["metrics"].update(metrics)
+        results["diagnostics"][family] = diagnostics
+        results["warnings"].extend(diagnostics.get("warnings", []))
+        if diagnostics.get("errors"):
+            results["errors"][family] = diagnostics["errors"]
+        elif diagnostics.get("status") in ("failed", "partial", "unavailable"):
+            results["errors"][family] = diagnostics.get("reason", diagnostics["status"])
+    results = _rest_fe_json(results)
+    results["n_features"] = len(results["metrics"])
+    results["n_available"] = sum(v is not None and math.isfinite(v) for v in results["metrics"].values())
+    results["missing_features"] = [k for k, v in results["metrics"].items() if v is None]
+    if not any(selections.values()):
+        results["status"] = "skipped"
+    elif results["errors"]:
+        results["status"] = "partial" if results["n_available"] else "failed"
+    else:
+        results["status"] = "completed"
+    updated = dict(json_data)
+    output_keys = ("REST_feature_extraction_dir", "REST_feature_extraction_summary_json",
+                   "REST_selected_features_summary_json", "REST_selected_features_csv",
+                   "REST_fooof_channels_csv")
+    previous_files = {k: updated[k] for k in output_keys if updated.get(k)}
+    if previous_files:
+        updated["REST_previous_feature_files"] = previous_files
+    # The current in-memory result must never point to a previous saved run.
+    for key in output_keys:
+        updated.pop(key, None)
+    updated.update({
+        "REST_feature_extraction_done": results["status"] == "completed",
+        "REST_feature_extraction_status": results["status"],
+        "REST_feature_selection": selections,
+        "REST_feature_options": options,
+        "REST_feature_sections": [k for k, v in selections.items() if v],
+        "REST_selected_feature_count": results["n_features"],
+        "REST_selected_feature_available": results["n_available"],
+        "REST_selected_features_saved": bool(save and results["status"] != "skipped"),
+    })
+    if save and results["status"] != "skipped":
+        summary_path = feature_dir / f"{sub}_REST_selected_features_summary.json"
+        csv_path = feature_dir / f"{sub}_REST_selected_features.csv"
+        previous_summary = previous_files.get("REST_feature_extraction_summary_json")
+        if previous_summary and previous_summary != str(summary_path):
+            updated["REST_legacy_feature_extraction_summary_json"] = previous_summary
+        updated.update({"experiment_dir": str(directory), "REST_feature_extraction_dir": str(feature_dir),
+                        "REST_feature_extraction_summary_json": str(summary_path),
+                        "REST_selected_features_summary_json": str(summary_path),
+                        "REST_selected_features_csv": str(csv_path)})
+        results["files"] = {"summary_json": str(summary_path), "features_csv": str(csv_path)}
+        # Serialize first: invalid metadata must not leave a half-written result.
+        import io
+        import os
+        import tempfile
+        csv_buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(csv_buffer, fieldnames=["subject"] + list(results["metrics"]))
+        writer.writeheader()
+        writer.writerow({"subject": sub, **results["metrics"]})
+        channel_outputs = []
+        if set(selections["spectral"]) & {"aperiodic", "corrected_power", "peaks"}:
+            channel_path = feature_dir / f"{sub}_REST_fooof_channels.csv"
+            channel_buffer = io.StringIO(newline="")
+            channel_writer = csv.DictWriter(channel_buffer, fieldnames=[
+                "channel", "channel_index", "intercept", "slope", "fiterror", "r2",
+                "n_resonances", "status", "reason"], extrasaction="ignore")
+            channel_writer.writeheader()
+            channel_writer.writerows(results["diagnostics"]["spectral"].get("channels", []))
+            results["files"]["fooof_channels_csv"] = str(channel_path)
+            updated["REST_fooof_channels_csv"] = str(channel_path)
+            channel_outputs.append((channel_path, channel_buffer.getvalue(), "utf-8-sig"))
+        outputs = [
+            (csv_path, csv_buffer.getvalue(), "utf-8-sig"),
+            *channel_outputs,
+            (summary_path, json.dumps(results, ensure_ascii=False, indent=2, allow_nan=False), "utf-8"),
+            (directory / f"{sub}_pars.json", json.dumps(_rest_fe_json(updated), ensure_ascii=False, indent=4, allow_nan=False), "utf-8"),
+        ]
+        feature_dir.mkdir(parents=True, exist_ok=True)
+        for path, content, encoding in outputs:
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding=encoding, newline="", dir=path.parent,
+                                                 prefix=path.name + ".", suffix=".tmp", delete=False) as handle:
+                    temporary = Path(handle.name)
+                    handle.write(content)
+                os.replace(temporary, path)
+            finally:
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
+    # Keep the established (results, json_data) convention, including in-place
+    # parameter updates, but do not modify it until computation has succeeded.
+    for key in output_keys:
+        json_data.pop(key, None)
+    json_data.update(updated)
+    return results, json_data
+
+"""Selective REST spectrum/connectivity fragment; no file I/O or source mutation.
+
+The host module supplies _rest_fe_good_raw, _rest_fe_valid_mask and
+_rest_fe_runs. Relative/absolute power retain the historical physiological
+panel recipe; FOOOF uses the native-Fs, native-voltage TEP recipe.
+"""
+
+
+def _rest_fe_sc_config(kind, selected, options):
+    import math
+    from collections.abc import Mapping
+
+    choices = {
+        'spectral': ('aperiodic', 'relative_power', 'corrected_power', 'peaks', 'absolute_power'),
+        'connectivity': ('wpli2_debiased', 'imcoh_abs', 'psi', 'gc', 'trgc'),
+    }
+    defaults = choices[kind][:-1] if kind == 'spectral' else choices[kind][:2]
+    if selected is None:
+        selected = defaults
+    if isinstance(selected, (str, bytes)) or not isinstance(selected, (list, tuple, set, frozenset)):
+        raise ValueError('selected must be a sequence of feature-family identifiers')
+    if any(not isinstance(x, str) or x not in choices[kind] for x in selected):
+        raise ValueError('Unknown %s selection; expected %s' % (kind, choices[kind]))
+    selected = tuple(x for x in choices[kind] if x in selected)
+    if options is None:
+        options = {}
+    if not isinstance(options, Mapping):
+        raise ValueError('options must be a mapping')
+    # For spectral features, sfreq/window_seconds/overlap/nfft configure only
+    # relative and absolute power; FOOOF has its own native-Fs Welch duration.
+    cfg = dict(sfreq=128.0, bands={'delta': (1., 4.), 'theta': (4., 8.),
+                                 'alpha': (8., 13.), 'beta': (13., 30.), 'gamma': (30., 40.)})
+    if kind == 'spectral':
+        cfg.update(window_seconds=4.0, overlap=0.5, nfft=1024,
+                   fooof_window_seconds=4.0, fit_range=(4.0, 40.0), aperiodic_mode='fixed')
+    else:
+        cfg.update(epoch_seconds=8.0, n_epochs=10, edge_seconds=4.0,
+                   references=('average', 'csd'), gc_n_lags=20,
+                   rank_tolerance=1e-6, max_condition=10000.0,
+                   roi_members={'F-SX': ['F7', 'F3', 'FC1', 'FC5'],
+                                'F-DX': ['F8', 'F4', 'FC2', 'FC6'],
+                                'C-SX': ['C3', 'CP1', 'CP5'], 'C-DX': ['C4', 'CP2', 'CP6'],
+                                'P-SX': ['T5', 'P3', 'PO3'], 'P-DX': ['T6', 'P4', 'PO4']})
+    unknown = set(options) - set(cfg)
+    if unknown:
+        raise ValueError('Unknown %s options: %s' % (kind, sorted(map(str, unknown))))
+    cfg.update(options)
+
+    def numeric(key, positive=True, integer=False):
+        value = cfg[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError('%s must be a finite number' % key)
+        if (positive and value <= 0) or (not positive and value < 0):
+            raise ValueError('%s is outside its valid range' % key)
+        if integer and int(value) != value:
+            raise ValueError('%s must be an integer' % key)
+        cfg[key] = int(value) if integer else float(value)
+
+    numeric('sfreq')
+    if cfg['sfreq'] <= 80:
+        raise ValueError('sfreq must exceed 80 Hz for the 1-40 Hz analysis')
+    bands = cfg['bands']
+    if not isinstance(bands, Mapping) or not bands:
+        raise ValueError('bands must be a nonempty name-to-(low, high) mapping')
+    cfg['bands'] = {}
+    for name, bounds in bands.items():
+        if not isinstance(name, str) or not name or '|' in name or name == 'total':
+            raise ValueError('Band names must be nonempty, without |; total is reserved')
+        if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+            raise ValueError('Each band requires two frequency bounds')
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in bounds):
+            raise ValueError('Band bounds must be finite numbers')
+        lo, hi = map(float, bounds)
+        if not 1 <= lo < hi <= 40:
+            raise ValueError('Bands must lie within 1-40 Hz')
+        cfg['bands'][name] = (lo, hi)
+    if kind == 'spectral':
+        numeric('window_seconds'); numeric('overlap', positive=False); numeric('nfft', integer=True)
+        if cfg['fooof_window_seconds'] is not None:
+            numeric('fooof_window_seconds')
+        if cfg['overlap'] >= 1:
+            raise ValueError('overlap must be in [0, 1)')
+        if cfg['aperiodic_mode'] != 'fixed':
+            raise ValueError('Only the validated fixed aperiodic model is supported')
+        fit = cfg['fit_range']
+        if fit is not None:
+            if not isinstance(fit, (list, tuple)) or len(fit) != 2 or any(
+                    isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in fit):
+                raise ValueError('fit_range must be None or two finite frequencies')
+            fit = tuple(map(float, fit))
+            if not 0 < fit[0] < fit[1]:
+                raise ValueError('fit_range must contain two increasing positive frequencies')
+        cfg['fit_range'] = fit
+        n = cfg['window_seconds'] * cfg['sfreq']
+        step = n * (1 - cfg['overlap'])
+        if n < 4 or abs(n-round(n)) > 1e-8 or step < 1 or abs(step-round(step)) > 1e-8:
+            raise ValueError('Window and overlap must resolve to integral sample counts')
+        if cfg['nfft'] < round(n):
+            raise ValueError('nfft must be at least the window sample count')
+    else:
+        numeric('epoch_seconds'); numeric('edge_seconds', positive=False)
+        numeric('n_epochs', integer=True); numeric('gc_n_lags', integer=True)
+        numeric('rank_tolerance'); numeric('max_condition')
+        if cfg['n_epochs'] < 2 or cfg['rank_tolerance'] >= 1 or cfg['max_condition'] < 1:
+            raise ValueError('Require n_epochs >= 2, rank_tolerance < 1 and max_condition >= 1')
+        n = cfg['epoch_seconds'] * cfg['sfreq']; edge = cfg['edge_seconds'] * cfg['sfreq']
+        if n < 16 or abs(n-round(n)) > 1e-8 or abs(edge-round(edge)) > 1e-8:
+            raise ValueError('Epoch duration and margin must resolve to integral sample counts')
+        if cfg['gc_n_lags'] >= n // 2:
+            raise ValueError('gc_n_lags must be smaller than half the epoch sample count')
+        df = cfg['sfreq']/round(n)
+        for lo,hi in cfg['bands'].values():
+            high_index = math.floor(hi/df) if hi == 40 else math.ceil(hi/df)-1
+            required_bins = 2 if 'psi' in selected else 1
+            if high_index-math.ceil(lo/df)+1 < required_bins:
+                raise ValueError('Epoch duration provides insufficient Fourier bins in a requested band')
+        refs = cfg['references']
+        if isinstance(refs, str) or not isinstance(refs, (list, tuple)) or not refs or any(
+                ref not in ('average', 'csd') for ref in refs) or len(set(refs)) != len(refs):
+            raise ValueError('references must be a nonempty unique sequence of average/csd')
+        cfg['references'] = tuple(refs)
+        rois = cfg['roi_members']
+        names = ('F-SX', 'F-DX', 'C-SX', 'C-DX', 'P-SX', 'P-DX')
+        if not isinstance(rois, Mapping) or set(rois) != set(names):
+            raise ValueError('roi_members requires the six canonical bilateral scalp ROI names')
+        normalized = {}
+        for name in names:
+            channels = rois[name]
+            if not isinstance(channels, (list, tuple)) or not channels or any(
+                    not isinstance(c, str) or not c for c in channels) or len(set(channels)) != len(channels):
+                raise ValueError('Each ROI requires a nonempty sequence of unique channel names')
+            normalized[name] = list(channels)
+        all_channels = [c for value in normalized.values() for c in value]
+        if len(set(all_channels)) != len(all_channels):
+            raise ValueError('ROI memberships must not overlap')
+        cfg['roi_members'] = normalized
+    return selected, cfg
+
+
+def _rest_fe_sc_passband(raw):
+    import math
+    out = {}
+    for key in ('highpass', 'lowpass'):
+        value = raw.info.get(key)
+        try:
+            out[key] = float(value) if math.isfinite(float(value)) else None
+        except (TypeError, ValueError):
+            out[key] = None
+    warnings = []
+    if out['highpass'] is not None and out['highpass'] > 1:
+        warnings.append('Input high-pass metadata exceeds 1 Hz: low delta and the 1-40 Hz aperiodic fit may be attenuated.')
+    if out['lowpass'] is not None and out['lowpass'] < 40:
+        warnings.append('Input low-pass metadata is below 40 Hz: high-frequency features may be attenuated.')
+    return out, warnings
+
+
+def _rest_fe_fooof_tep(raw, json_data, cfg):
+    """Native-voltage REST Welch/FOOOF; explicit None/None retains the TEP recipe."""
+    import time
+    import numpy as np
+    import mne
+    import fooof
+    from scipy import signal
+    from fooof import FOOOF
+    started = time.perf_counter()
+    if not isinstance(raw, mne.io.BaseRaw):
+        raise TypeError('postICA_rest must be an MNE Raw object')
+    picks = mne.pick_types(raw.info, eeg=True, exclude=[])
+    active = set(raw.info.get('bads', []))
+    names = [raw.ch_names[i] for i in picks if raw.ch_names[i] not in active]
+    if not names:
+        raise ValueError('No EEG channels remain after excluding active Raw bad channels')
+    work = raw.copy().pick(names).load_data()
+    sfreq = float(work.info['sfreq'])
+    data = work.get_data()
+    valid = _rest_fe_valid_mask(work)
+    runs = _rest_fe_runs(valid)
+    count = int(valid.sum())
+    duration = cfg['fooof_window_seconds']
+    legacy_welch = duration is None
+    equivalent_to_tep = legacy_welch and cfg['fit_range'] is None
+    if not np.isfinite(sfreq) or sfreq <= 0:
+        raise ValueError('Native sampling frequency must be finite and positive')
+    requested_samples = 1024 if legacy_welch else duration*sfreq
+    if not np.isfinite(requested_samples) or requested_samples < 2:
+        raise ValueError('FOOOF window must contain at least two native samples')
+    nperseg = int(round(requested_samples))
+    effective_nperseg = min(nperseg, count) if legacy_welch else nperseg
+    noverlap = effective_nperseg//2
+    step = effective_nperseg-noverlap
+    run_details = [dict(start=int(a), stop=int(b), n_samples=int(b-a),
+                        n_windows=0 if b-a < nperseg else int(1+(b-a-nperseg)//(nperseg-nperseg//2)))
+                   for a,b in runs]
+    used_runs = [row for row in run_details if row['n_windows'] > 0]
+    skipped_runs = [row for row in run_details if row['n_windows'] == 0]
+    historical = set(json_data.get('bad_channels') or []) | set(json_data.get('ICA_bad_channels_preserved') or [])
+    interpolated = set(json_data.get('REST_channels_interpolated') or []) | set(json_data.get('channels_interpolated_after_ica') or [])
+    passband, _ = _rest_fe_sc_passband(work)
+    channels = [dict(channel=name, channel_index=i, intercept=None, slope=None,
+                     fiterror=None, r2=None, n_resonances=None, status='error', reason=None,
+                     fit_ok=False, offset=None, exponent=None, error=None, r_squared=None,
+                     peaks=[], n_peaks=None) for i, name in enumerate(names)]
+    q = dict(method_version='fooof-tep-1.0' if equivalent_to_tep else 'fooof-rest-2.0',
+             equivalent_to_tep=equivalent_to_tep,
+             equivalence_scope='Only explicit fooof_window_seconds=None and fit_range=None reproduce TEP Welch/FOOOF on identical ordered channels-by-samples input',
+             input_sfreq=sfreq, sfreq=sfreq, resampled=False, input_units='V', psd_units='V^2/Hz',
+             offset_units='log10(V^2/Hz)', corrected_power_units='uV^2',
+             reference='As saved in final input; no additional re-reference',
+             input_passband=passband, fit_range_requested=cfg['fit_range'], fit_range_actual_hz=None,
+             aperiodic_mode='fixed', n_good_channels=len(names), n_input_samples=int(data.shape[1]),
+             n_valid_samples=count, n_excluded_samples=int(len(valid)-count),
+             usable_seconds=count/sfreq, active_bad_channels_excluded=[raw.ch_names[i] for i in picks if raw.ch_names[i] in active],
+             historical_bad_channels_retained=[name for name in names if name in historical],
+             recorded_interpolated_channels_retained=[name for name in names if name in interpolated],
+             channel_policy='All final EEG channels except active Raw bads; historical JSON bad lists do not exclude interpolated EEG',
+             clean_runs_samples=[[int(a), int(b)] for a,b in runs],
+             concatenation='Finite BAD/EDGE-free runs concatenated in source order; Welch windows may cross the resulting joins',
+             junctions_clean_samples=np.cumsum([b-a for a,b in runs], dtype=int)[:-1].tolist(),
+             raw_first_time_seconds=float(work.first_time), n_junctions=max(0,len(runs)-1),
+             clean_runs_used=None if legacy_welch else used_runs,
+             clean_runs_skipped=None if legacy_welch else skipped_runs,
+             n_used_runs=None if legacy_welch else len(used_runs),
+             n_skipped_runs=None if legacy_welch else len(skipped_runs),
+             crosses_clean_run_boundaries=legacy_welch and len(runs) > 1,
+             welch=dict(nperseg_requested=nperseg, nperseg_effective=effective_nperseg,
+                        nperseg=effective_nperseg, nperseg_reduced=legacy_welch and count < 1024,
+                        window_seconds_requested=duration,
+                        window_samples_requested=requested_samples,
+                        window_seconds_effective=effective_nperseg/sfreq,
+                        average='mean', window='SciPy default' if legacy_welch else 'hann',
+                        noverlap=noverlap, nfft=effective_nperseg, zero_padding=False,
+                        overlap_fraction=noverlap/effective_nperseg if effective_nperseg else None, n_windows=0,
+                        aggregation='Concatenated clean samples' if legacy_welch else 'Per-run Welch PSD weighted by the number of complete windows',
+                        detrend='constant', scaling='density', return_onesided=True),
+             channels=channels, errors={}, warnings=[], fit_success=0, fit_failed=len(names),
+             fit_quality_policy='Finite model required; R squared and error recorded without threshold exclusion',
+             fooof_version=fooof.__version__)
+    if not legacy_welch:
+        q['concatenation'] = 'None: each finite BAD/EDGE-free run is processed separately; no Welch window crosses a gap or join'
+        if skipped_runs:
+            q['warnings'].append('%d clean runs shorter than the requested FOOOF window are excluded; the window is never shortened.' % len(skipped_runs))
+    if cfg['fit_range'] is None:
+        q['warnings'].append('Explicit full-positive-spectrum FOOOF includes frequencies attenuated by input filters; no band-limited fit is applied.')
+    if legacy_welch and count < 1024:
+        q['warnings'].append('Welch uses SciPy short-input behavior: nperseg is reduced from 1024 to %d clean samples.' % count)
+    if legacy_welch and len(runs) > 1:
+        q['warnings'].append('FOOOF concatenates %d clean runs in time order; %d joins can be crossed by Welch windows.' % (len(runs), len(runs)-1))
+    frequencies = np.asarray([], dtype=float)
+    psd = np.empty((len(names), 0))
+    aperiodic = np.empty_like(psd)
+    try:
+        if legacy_welch and count < 6:
+            raise ValueError('Too few clean samples for at least three positive-frequency FOOOF bins')
+        if cfg['fit_range'] is not None and cfg['fit_range'][1] > sfreq/2:
+            raise ValueError('Explicit fit_range exceeds the native Nyquist frequency')
+        if legacy_welch:
+            # Preserve the TEP contiguous layout and SciPy call exactly.
+            cleaned = np.ascontiguousarray(data[:, valid])
+            full_frequencies, full_psd = signal.welch(cleaned, fs=sfreq, average='mean', nperseg=1024)
+            n_windows = 1+(count-effective_nperseg)//step
+        else:
+            if not used_runs:
+                raise ValueError('No complete clean FOOOF window: require %d consecutive samples (requested %g seconds); short runs are not joined or shortened' % (nperseg, duration))
+            full_psd = None
+            n_windows = 0
+            for run in used_runs:
+                samples = np.ascontiguousarray(data[:, run['start']:run['stop']])
+                run_frequencies, run_psd = signal.welch(samples, fs=sfreq, window='hann',
+                    nperseg=nperseg, noverlap=noverlap, nfft=nperseg, average='mean')
+                if full_psd is not None and not np.array_equal(full_frequencies, run_frequencies):
+                    raise ValueError('Inconsistent native frequency grids between clean runs')
+                full_frequencies = run_frequencies
+                weighted = run_psd*run['n_windows']
+                full_psd = weighted if full_psd is None else full_psd+weighted
+                n_windows += run['n_windows']
+            full_psd /= n_windows
+        q['welch']['n_windows'] = int(n_windows)
+        keep = full_frequencies > 0
+        if cfg['fit_range'] is not None:
+            keep &= (full_frequencies >= cfg['fit_range'][0]) & (full_frequencies <= cfg['fit_range'][1])
+        frequencies = full_frequencies[keep]
+        psd = full_psd[:, keep]
+        aperiodic = np.full_like(psd, np.nan)
+        if len(frequencies) < 3:
+            raise ValueError('FOOOF fit range contains fewer than three positive-frequency bins')
+        q['fit_range_actual_hz'] = [float(frequencies[0]), float(frequencies[-1])]
+        q['frequency_grid_hz'] = float(full_frequencies[1]-full_frequencies[0])
+        q['n_frequency_bins'] = int(len(frequencies))
+        for i, row in enumerate(channels):
+            try:
+                if legacy_welch and not np.any(np.ptp(cleaned[i]) > 0):
+                    raise ValueError('Flat channel: positive spectral power is unavailable for FOOOF')
+                if not np.isfinite(psd[i]).all() or np.any(psd[i] <= 0):
+                    raise ValueError('FOOOF requires strictly positive finite PSD values in its fit range')
+                fm = FOOOF(aperiodic_mode='fixed', verbose=False)
+                if cfg['fit_range'] is None:
+                    fm.fit(full_frequencies, full_psd[i])
+                else:
+                    fm.fit(full_frequencies, full_psd[i], cfg['fit_range'])
+                if not fm.has_model or not np.isfinite(fm.aperiodic_params_).all():
+                    raise ValueError('FOOOF model or finite aperiodic parameters unavailable')
+                if len(fm.freqs) != len(frequencies) or not np.allclose(fm.freqs, frequencies):
+                    raise ValueError('FOOOF model grid differs from the selected Welch grid')
+                offset, exponent = map(float, fm.aperiodic_params_)
+                aperiodic[i] = 10**(offset-exponent*np.log10(frequencies))
+                row.update(status='ok', fit_ok=True, intercept=offset, slope=exponent,
+                           offset=offset, exponent=exponent, fiterror=float(fm.error_), error=float(fm.error_),
+                           r2=float(fm.r_squared_), r_squared=float(fm.r_squared_),
+                           peaks=np.asarray(fm.peak_params_, dtype=float).tolist(),
+                           n_resonances=int(len(fm.peak_params_)), n_peaks=int(len(fm.peak_params_)))
+            except Exception as error:
+                row['reason'] = type(error).__name__+': '+str(error)
+                q['errors'][row['channel']] = row['reason']
+    except Exception as error:
+        reason = type(error).__name__+': '+str(error)
+        q['errors']['input'] = reason
+        for row in channels:
+            row['reason'] = reason
+    q['fit_success'] = sum(row['fit_ok'] for row in channels)
+    q['fit_failed'] = len(channels)-q['fit_success']
+    q['status'] = 'ok' if not q['errors'] else 'partial' if q['fit_success'] else 'failed'
+    q['elapsed_seconds'] = time.perf_counter()-started
+    return frequencies, psd, aperiodic, q
+
+
+def _rest_fe_spectral(raw, json_data, selected=None, options=None):
+    """Independent legacy power and native-Fs REST FOOOF paths; never mutate input."""
+    selected, cfg = _rest_fe_sc_config('spectral', selected, options)
+    import time
+    started = time.perf_counter()
+    diagnostics = dict(selected=list(selected), options=cfg, status='ok',
+                       channels=[], warnings=[], errors={}, missing_reasons={})
+    if not selected:
+        diagnostics['elapsed_seconds'] = time.perf_counter()-started
+        return {}, diagnostics
+    import numpy as np
+    import scipy
+    from scipy import signal
+    metrics = {}
+    if 'aperiodic' in selected:
+        metrics.update({'fooof|exponent': None, 'fooof|offset': None})
+    for band in cfg['bands']:
+        for family, prefix in [('relative_power', 'relative_power'), ('corrected_power', 'corrected_power'),
+                               ('absolute_power', 'power')]:
+            if family in selected:
+                metrics[prefix+'|'+band] = None
+        if 'peaks' in selected:
+            metrics.update({prefix+'|'+band: None for prefix in ('peak_cf', 'peak_pw', 'peak_bw')})
+    diagnostics['libraries'] = {'numpy': np.__version__, 'scipy': scipy.__version__}
+    diagnostics['option_scope'] = {
+        'sfreq/window_seconds/overlap/nfft': 'Only relative_power and absolute_power; never change FOOOF native-Fs Welch',
+        'fooof_window_seconds/fit_range/aperiodic_mode': 'Only FOOOF aperiodic, peaks and corrected_power',
+        'bands': 'Band summaries for the selected methods'}
+
+    def integral(frequencies, y, lo, hi):
+        x = np.r_[lo, frequencies[(frequencies > lo) & (frequencies < hi)], hi]
+        return float(np.trapz(np.interp(x, frequencies, y), x))
+
+    if set(selected) & {'relative_power', 'absolute_power'}:
+        power_keys = [key for key in metrics if key.startswith(('relative_power|', 'power|'))]
+        try:
+            work = _rest_fe_good_raw(raw, json_data)
+            diagnostics['input_passband'], power_warnings = _rest_fe_sc_passband(work)
+            diagnostics['warnings'].extend(w.replace(' and the 1-40 Hz aperiodic fit', '') for w in power_warnings)
+            diagnostics['input_sfreq'] = float(work.info['sfreq'])
+            work.load_data()
+            if not np.isclose(work.info['sfreq'], cfg['sfreq']):
+                work.resample(cfg['sfreq'], n_jobs=1, verbose=False)
+            valid = _rest_fe_valid_mask(work)
+            n = round(cfg['window_seconds']*cfg['sfreq']); step = round(n*(1-cfg['overlap']))
+            starts = [s for a,b in _rest_fe_runs(valid) for s in range(a,b-n+1,step)]
+            power_metadata = dict(n_good_channels=len(work.ch_names), sfreq=float(work.info['sfreq']),
+                usable_seconds=float(np.sum(valid)/cfg['sfreq']), n_windows=len(starts),
+                window_start_seconds=[s/cfg['sfreq'] for s in starts],
+                frequency_grid_hz=cfg['sfreq']/cfg['nfft'], window_duration_resolution_hz=1/cfg['window_seconds'],
+                reference='As saved in input; no additional spectral re-reference')
+            diagnostics.update(power_metadata)
+            diagnostics['power'] = dict(power_metadata, channels=list(work.ch_names),
+                psd_units='uV^2/Hz', window='hamming', nfft=cfg['nfft'],
+                window_seconds=cfg['window_seconds'], overlap=cfg['overlap'])
+            if len(starts) < 2:
+                raise ValueError('At least two complete clean PSD windows are required')
+            data = work.get_data(); psd = None
+            for s in starts:
+                frequencies, power = signal.periodogram(data[:,s:s+n], fs=cfg['sfreq'], window='hamming',
+                                                       nfft=cfg['nfft'], scaling='density', axis=-1)
+                psd = power.copy() if psd is None else psd+power
+            psd = psd/len(starts)*1e12
+            keep = (frequencies >= 1) & (frequencies <= 40)
+            frequencies = frequencies[keep]; psd = psd[:,keep]
+            if len(frequencies) < 3:
+                raise ValueError('FFT settings yield fewer than three frequency bins in 1-40 Hz')
+            mean_psd = psd.mean(axis=0); total = integral(frequencies, mean_psd, 1, 40)
+            if 'relative_power' in selected and (not np.isfinite(total) or total <= 0):
+                reason = 'Relative power is undefined: total 1-40 Hz power is nonfinite or zero'
+                diagnostics['errors']['relative_power'] = reason
+                diagnostics['missing_reasons'].update({'relative_power|'+band: reason for band in cfg['bands']})
+            for band, (lo, hi) in cfg['bands'].items():
+                power = integral(frequencies, mean_psd, lo, hi)
+                if 'absolute_power' in selected:
+                    metrics['power|'+band] = power if np.isfinite(power) else None
+                if 'relative_power' in selected:
+                    metrics['relative_power|'+band] = power/total if np.isfinite(total) and total > 0 else None
+        except Exception as error:
+            reason = type(error).__name__+': '+str(error)
+            diagnostics['errors']['power'] = reason
+            diagnostics['missing_reasons'].update({key: reason for key in power_keys})
+    if set(selected) & {'aperiodic', 'corrected_power', 'peaks'}:
+        try:
+            frequencies, psd, aperiodic, q = _rest_fe_fooof_tep(raw, json_data, cfg)
+            diagnostics['channels'] = q['channels']
+            diagnostics['fooof'] = {key: value for key,value in q.items() if key not in ('channels', 'errors', 'warnings')}
+            diagnostics['fooof']['power_options_ignored_by_fooof'] = {key: options[key] for key in ('sfreq', 'window_seconds', 'overlap', 'nfft') if options and key in options}
+            if diagnostics['fooof']['power_options_ignored_by_fooof']:
+                diagnostics['warnings'].append('Explicit sfreq/window_seconds/overlap/nfft options apply only to relative/absolute power; FOOOF uses native Fs and its separate fooof_window_seconds option.')
+            diagnostics['warnings'].extend(q['warnings'])
+            diagnostics['errors'].update(q['errors'])
+            diagnostics['libraries']['fooof'] = q['fooof_version']
+            for key in ('input_passband', 'input_sfreq'):
+                diagnostics.setdefault(key, q[key])
+            diagnostics.update(fit_success=q['fit_success'], fit_failed=q['fit_failed'],
+                fooof_seconds=q['elapsed_seconds'], fit_quality_policy=q['fit_quality_policy'])
+            fits = [i for i,row in enumerate(q['channels']) if row['fit_ok']]
+            if fits:
+                if 'aperiodic' in selected:
+                    for key in ('exponent', 'offset'):
+                        metrics['fooof|'+key] = float(np.mean([q['channels'][i][key] for i in fits]))
+                diagnostics['peak_contributing_channels'] = {}
+                for band, (lo, hi) in cfg['bands'].items():
+                    if not set(selected) & {'corrected_power', 'peaks'}:
+                        continue
+                    if lo < frequencies[0] or hi > frequencies[-1]:
+                        reason = 'Band [%g, %g] Hz is not fully covered by the FOOOF model grid [%g, %g] Hz; no extrapolation' % (lo, hi, frequencies[0], frequencies[-1])
+                        diagnostics['errors']['fooof_band|'+band] = reason
+                        for prefix in ('corrected_power', 'peak_cf', 'peak_pw', 'peak_bw'):
+                            key = prefix+'|'+band
+                            if key in metrics:
+                                diagnostics['missing_reasons'][key] = reason
+                        continue
+                    if 'corrected_power' in selected:
+                        corrected = (psd[fits]-aperiodic[fits]).mean(axis=0)*1e12
+                        metrics['corrected_power|'+band] = integral(frequencies, corrected, lo, hi)
+                    if 'peaks' in selected:
+                        peaks = []
+                        for i in fits:
+                            candidates = [p for p in q['channels'][i]['peaks']
+                                          if lo <= p[0] and (p[0] < hi or (hi == 40 and p[0] <= hi))]
+                            if candidates:
+                                peaks.append(max(candidates, key=lambda p:p[1]))
+                        diagnostics['peak_contributing_channels'][band] = len(peaks)
+                        for j, prefix in enumerate(('peak_cf', 'peak_pw', 'peak_bw')):
+                            key = prefix+'|'+band
+                            if peaks:
+                                metrics[key] = float(np.mean([p[j] for p in peaks]))
+                            else:
+                                diagnostics['missing_reasons'][key] = 'No fitted peak in this band in any successfully fitted channel'
+            else:
+                for key in metrics:
+                    if key.startswith(('fooof|', 'corrected_power|', 'peak_cf|', 'peak_pw|', 'peak_bw|')):
+                        diagnostics['missing_reasons'][key] = 'No channel has a valid FOOOF fit'
+        except Exception as error:
+            reason = type(error).__name__+': '+str(error)
+            diagnostics['errors']['fooof'] = reason
+            for key in metrics:
+                if key.startswith(('fooof|', 'corrected_power|', 'peak_cf|', 'peak_pw|', 'peak_bw|')):
+                    diagnostics['missing_reasons'][key] = reason
+    for key, value in list(metrics.items()):
+        if value is not None and not np.isfinite(value):
+            metrics[key] = None
+        if metrics[key] is None:
+            diagnostics['missing_reasons'].setdefault(key, 'Metric is nonfinite or its denominator is unavailable')
+    diagnostics['status'] = ('partial' if any(v is not None for v in metrics.values()) else 'failed') if diagnostics['errors'] else 'ok'
+    diagnostics['elapsed_seconds'] = time.perf_counter()-started
+    return metrics, diagnostics
+
+
+def _rest_fe_connectivity(raw, json_data, selected=None, options=None):
+    """Six scalp ROI spectral connectivity; selected metrics only, no legacy extras."""
+    selected, cfg = _rest_fe_sc_config('connectivity', selected, options)
+    import time
+    started = time.perf_counter()
+    diagnostics = dict(selected=list(selected), options=cfg, status='ok',
+                       warnings=[], errors={}, references={}, missing_reasons={})
+    if not selected:
+        diagnostics['elapsed_seconds'] = time.perf_counter()-started
+        return {}, diagnostics
+    import numpy as np
+    import scipy
+    from scipy import signal
+    import mne
+    import mne_connectivity as mc
+    directed = bool(set(selected) & {'gc', 'trgc'})
+    gc_bands = dict(cfg['bands'], total=(1.,40.))
+    metrics = {}
+    for reference in cfg['references']:
+        for family in ('wpli2_debiased', 'imcoh_abs', 'psi'):
+            if family in selected:
+                metrics.update({'conn|%s|%s|%s|global_roi' % (reference, band, family): None for band in cfg['bands']})
+        for band in gc_bands:
+            names = []
+            if 'gc' in selected:
+                names.extend(('gc_left_to_right', 'gc_right_to_left', 'gc_net_left_to_right'))
+            if 'trgc' in selected:
+                names.append('trgc_net_left_to_right')
+            metrics.update({'mne_directed|%s|%s|%s' % (reference,band,name): None for name in names})
+    work = _rest_fe_good_raw(raw, json_data)
+    diagnostics['input_passband'], diagnostics['warnings'] = _rest_fe_sc_passband(work)
+    diagnostics['input_sfreq'] = float(work.info['sfreq'])
+    diagnostics['libraries'] = {'numpy': np.__version__, 'scipy': scipy.__version__,
+                                'mne': mne.__version__, 'mne_connectivity': mc.__version__}
+    if 'psi' in selected:
+        diagnostics['psi_definition'] = {
+            'estimator': 'Unnormalized phase-slope index from MNE complex coherency: imag(sum(conj(C(f))*C(f+df)))',
+            'frequency_pairs': 'Adjacent Fourier bins wholly within each band; upper edge excluded except 40 Hz',
+            'aggregation': 'Mean of the absolute pairwise PSI across the 15 unique scalp-ROI pairs, matching historical global_roi',
+            'directionality': 'Pairwise PSI is signed; this absolute global summary discards direction and is not net hemispheric flow',
+            'uncertainty': 'No jackknife normalization or significance test'
+        }
+    if not work.ch_names:
+        raise ValueError('No valid EEG channels for connectivity extraction')
+    work.load_data()
+    if not np.isclose(work.info['sfreq'], cfg['sfreq']):
+        work.resample(cfg['sfreq'], n_jobs=1, verbose=False)
+    valid = _rest_fe_valid_mask(work)
+    work.set_eeg_reference('average', projection=False, verbose=False)
+    members = {name:[c for c in channels if c in work.ch_names] for name,channels in cfg['roi_members'].items()}
+    diagnostics['roi_members'] = members
+    n = round(cfg['epoch_seconds']*cfg['sfreq']); edge = round(cfg['edge_seconds']*cfg['sfreq'])
+    runs = [(a,b) for a,b in _rest_fe_runs(valid) if b-a >= n+2*edge]
+    starts = [s for a,b in runs for s in range(a+edge,b-edge-n+1,n)]
+    diagnostics.update(sfreq=float(work.info['sfreq']), usable_seconds=float(np.sum(valid)/cfg['sfreq']),
+                       n_candidate_epochs=len(starts), epoch_seconds=cfg['epoch_seconds'],
+                       candidate_start_seconds=[s/cfg['sfreq'] for s in starts],
+                       interpretation='Connectivity between averaged scalp sensor ROIs; not source reconstruction or proof of causality')
+    missing_rois = [name for name,channels in members.items() if not channels]
+    reason = ('No valid EEG sensors in ROI: '+', '.join(missing_rois)) if missing_rois else None
+    if len(starts) < cfg['n_epochs']:
+        reason = 'Only %d complete clean epochs after margins; require %d' % (len(starts),cfg['n_epochs'])
+    if reason:
+        diagnostics.update(status='failed', reason=reason, errors={'input': reason},
+                           missing_reasons={key:reason for key in metrics}, elapsed_seconds=time.perf_counter()-started)
+        return metrics, diagnostics
+    chosen = np.linspace(0,len(starts)-1,cfg['n_epochs'],dtype=int)
+    selected_starts = [starts[i] for i in chosen]
+    diagnostics.update(n_epochs=len(chosen), selected_seconds=len(chosen)*cfg['epoch_seconds'],
+                       selected_indices=chosen.tolist(), epoch_start_seconds=[s/cfg['sfreq'] for s in selected_starts])
+    ij = np.triu_indices(6,1)
+    for reference in cfg['references']:
+        ref_started = time.perf_counter(); q = dict(status='failed')
+        diagnostics['references'][reference] = q
+        ref_keys = [key for key in metrics if key.split('|', 2)[1] == reference]
+        try:
+            current = work if reference == 'average' else mne.preprocessing.compute_current_source_density(work.copy(),copy=False,verbose=False)
+            data = current.get_data()
+            roi = np.stack([data[[current.ch_names.index(c) for c in channels]].mean(axis=0) for channels in members.values()])
+            broad = np.zeros_like(roi)
+            sos = signal.butter(4,[1,40],fs=cfg['sfreq'],btype='bandpass',output='sos')
+            for a,b in runs:
+                broad[:,a:b] = signal.sosfiltfilt(sos,roi[:,a:b],axis=-1)
+            epochs = np.stack([broad[:,s:s+n] for s in selected_starts])
+            methods = []
+            if 'wpli2_debiased' in selected: methods.append('wpli2_debiased')
+            if set(selected) & {'imcoh_abs', 'psi'}: methods.append('cohy')
+            if methods:
+                values = mc.spectral_connectivity_epochs(epochs,method=methods,indices=ij,sfreq=cfg['sfreq'],
+                            mode='fourier',fmin=1,fmax=40,faverage=False,n_jobs=1,verbose=False)
+                if not isinstance(values,(list,tuple)): values = [values]
+                lookup = dict(zip(methods,values))
+                frequencies = np.asarray(values[0].freqs)
+                for band,(lo,hi) in cfg['bands'].items():
+                    mask = (frequencies >= lo) & ((frequencies < hi) if hi < 40 else (frequencies <= hi))
+                    if not mask.any():
+                        raise ValueError('No Fourier frequency bins in band '+band)
+                    if 'wpli2_debiased' in lookup:
+                        metrics['conn|%s|%s|wpli2_debiased|global_roi' % (reference,band)] = float(lookup['wpli2_debiased'].get_data()[:,mask].mean(axis=1).mean())
+                    if 'imcoh_abs' in selected:
+                        metrics['conn|%s|%s|imcoh_abs|global_roi' % (reference,band)] = float(np.abs(lookup['cohy'].get_data()[:,mask].imag).mean(axis=1).mean())
+                    if 'psi' in selected:
+                        if np.sum(mask) < 2:
+                            raise ValueError('PSI requires two adjacent Fourier bins in band '+band)
+                        coherency = lookup['cohy'].get_data()[:,mask]
+                        pairwise = np.imag((coherency[:,:-1].conj()*coherency[:,1:]).sum(axis=1))
+                        metrics['conn|%s|%s|psi|global_roi' % (reference,band)] = float(np.abs(pairwise).mean())
+            if directed:
+                full = epochs.transpose(1,0,2).reshape(6,-1); full = full-full.mean(axis=1,keepdims=True)
+                singular = np.linalg.svd(full,compute_uv=False)
+                standardized = full/np.maximum(full.std(axis=1,keepdims=True),1e-30)
+                ss = np.linalg.svd(standardized,compute_uv=False)
+                rank = int(np.sum(singular > singular[0]*cfg['rank_tolerance'])) if singular[0] > 0 else 0
+                condition = float(ss[0]/max(ss[-1],1e-30)) if ss[0] > 0 else None
+                q['directed'] = dict(rank=rank, standardized_condition=condition,
+                                     eligible=rank == 6 and condition is not None and condition <= cfg['max_condition'])
+                directed_keys = [key for key in ref_keys if key.startswith('mne_directed|')]
+                if not q['directed']['eligible']:
+                    why = 'Six-ROI rank <6 or standardized condition exceeds threshold; no artificial rank inflation'
+                    q['directed'].update(status='ok',estimable=False,reason=why)
+                    diagnostics['missing_reasons'].update({key:why for key in directed_keys})
+                else:
+                    indices = (np.array([[0,2,4],[1,3,5]]),np.array([[1,3,5],[0,2,4]]))
+                    gc_methods = ['gc','gc_tr'] if 'trgc' in selected else ['gc']
+                    try:
+                        results = mc.spectral_connectivity_epochs(epochs,method=gc_methods,indices=indices,
+                                   sfreq=cfg['sfreq'],mode='fourier',fmin=1,fmax=40,
+                                   rank=(np.array([3,3]),np.array([3,3])),gc_n_lags=cfg['gc_n_lags'],n_jobs=1,verbose=False)
+                        if not isinstance(results,(list,tuple)): results = [results]
+                        frequencies = np.asarray(results[0].freqs); forward = results[0].get_data()
+                        reverse = results[1].get_data() if 'trgc' in selected else None
+                        if not np.isfinite(forward).all() or (reverse is not None and not np.isfinite(reverse).all()):
+                            raise ValueError('Nonfinite directed-connectivity estimate')
+                        for band,(lo,hi) in gc_bands.items():
+                            mask = (frequencies >= lo) & ((frequencies < hi) if hi < 40 else (frequencies <= hi))
+                            if not mask.any(): raise ValueError('No Fourier frequency bins in band '+band)
+                            gc = forward[:,mask].mean(axis=1)
+                            if 'gc' in selected:
+                                for name,value in [('gc_left_to_right',gc[0]),('gc_right_to_left',gc[1]),('gc_net_left_to_right',gc[0]-gc[1])]:
+                                    metrics['mne_directed|%s|%s|%s' % (reference,band,name)] = float(value)
+                            if reverse is not None:
+                                tr = reverse[:,mask].mean(axis=1)
+                                metrics['mne_directed|%s|%s|trgc_net_left_to_right' % (reference,band)] = float((gc[0]-gc[1])-(tr[0]-tr[1]))
+                        q['directed'].update(status='ok',estimable=True,lag_samples=cfg['gc_n_lags'],rank_each_hemisphere=3)
+                    except Exception as exc:
+                        why = str(exc); q['directed'].update(status='failed',reason=why)
+                        diagnostics['errors'][reference+'|directed'] = why
+                        for key in directed_keys: metrics[key] = None
+                        diagnostics['missing_reasons'].update({key:why for key in directed_keys})
+            q['status'] = 'partial' if reference+'|directed' in diagnostics['errors'] else 'ok'
+        except Exception as exc:
+            why = str(exc); q.update(status='failed',reason=why)
+            diagnostics['errors'][reference] = why
+            for key in ref_keys: metrics[key] = None
+            diagnostics['missing_reasons'].update({key:why for key in ref_keys})
+        q['elapsed_seconds'] = time.perf_counter()-ref_started
+    for key,value in list(metrics.items()):
+        if value is not None and not np.isfinite(value):
+            metrics[key] = None; diagnostics['missing_reasons'][key] = 'Nonfinite connectivity estimate'
+            diagnostics['errors'][key] = 'Nonfinite connectivity estimate'
+    diagnostics['status'] = ('partial' if any(v is not None for v in metrics.values()) else 'failed') if diagnostics['errors'] else 'ok'
+    diagnostics['elapsed_seconds'] = time.perf_counter()-started
+    return metrics, diagnostics
+
+def _rest_fe_temporal_options(options):
+    """Validate the deliberately small public option surface for temporal FE."""
+    import math
+    import numbers
+
+    defaults = dict(lz_window_seconds=8.0, window_seconds=5.0, min_windows=10,
+                    pcist_windows=100, pcist_replicates=100, pcist_seed=42, pcist_max_level=2)
+    if options is None:
+        options = {}
+    if not isinstance(options, dict):
+        raise ValueError("temporal options must be a dictionary")
+    unknown = set(options) - set(defaults)
+    if unknown:
+        raise ValueError("Unknown temporal options: " + ", ".join(sorted(map(str, unknown))))
+    result = dict(defaults, **options)
+    for key, fs in (("lz_window_seconds", 128), ("window_seconds", 256)):
+        value = result[key]
+        if (isinstance(value, bool) or not isinstance(value, numbers.Real)
+                or not math.isfinite(value) or value <= 0
+                or value * fs < 16 or abs(value * fs - round(value * fs)) > 1e-8):
+            raise ValueError(key + " must be positive, finite, and give >=16 whole samples")
+        result[key] = float(value)
+    for key in ("min_windows", "pcist_windows", "pcist_replicates", "pcist_seed", "pcist_max_level"):
+        value = result[key]
+        if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+            raise ValueError(key + " must be an integer")
+        result[key] = int(value)
+    if result["min_windows"] < 1 or result["pcist_windows"] < 1 or result["pcist_replicates"] < 1:
+        raise ValueError("min_windows, pcist_windows and pcist_replicates must be >=1")
+    if result["pcist_seed"] < 0 or not 0 <= result["pcist_max_level"] <= 8:
+        raise ValueError("pcist_seed must be nonnegative and pcist_max_level must be in [0,8]")
+    return result
+
+
+def _rest_fe_temporal_resample_ratio(source_fs, target_fs):
+    import math
+    from fractions import Fraction
+
+    if not math.isfinite(source_fs) or source_fs <= 0:
+        raise ValueError("Invalid source sampling frequency")
+    ratio = Fraction(target_fs / source_fs).limit_denominator(1000000)
+    if abs(float(ratio) * source_fs - target_fs) > 1e-8:
+        raise ValueError("Source sampling frequency cannot be resampled accurately")
+    return ratio.numerator, ratio.denominator
+
+
+def _rest_fe_temporal_window(z, selected):
+    """Historical five within-window summaries; compute only requested ones."""
+    import numpy as np
+
+    names = {"hjorth": ("temporal|hjorth_mobility_per_s", "temporal|hjorth_complexity"),
+             "permutation_entropy": ("temporal|permutation_entropy_m5_delay2",),
+             "sample_entropy": ("temporal|sample_entropy_m2_r02",),
+             "acf_decay": ("temporal|acf_decay_1e_s",)}
+    out = {key: None for group in selected for key in names.get(group, ())}
+    z = np.asarray(z, dtype=float)
+    z = z - z.mean()
+    sd = np.std(z)
+    if not np.isfinite(sd) or sd < 1e-20:
+        return out
+    z = z / sd
+    if "hjorth" in selected:
+        d = np.diff(z) * 256.0
+        dd = np.diff(d) * 256.0
+        mobility = np.std(d)
+        complexity = (np.std(dd) / np.std(d)) / mobility if mobility > 0 else np.nan
+        out["temporal|hjorth_mobility_per_s"] = float(mobility)
+        out["temporal|hjorth_complexity"] = float(complexity) if np.isfinite(complexity) else None
+    if "permutation_entropy" in selected:
+        from antropy import perm_entropy
+        value = perm_entropy(z, order=5, delay=2, normalize=True)
+        out["temporal|permutation_entropy_m5_delay2"] = float(value) if np.isfinite(value) else None
+    if "sample_entropy" in selected:
+        from antropy import sample_entropy
+        value = sample_entropy(z, order=2, tolerance=.2, metric="chebyshev")
+        out["temporal|sample_entropy_m2_r02"] = float(value) if np.isfinite(value) else None
+    if "acf_decay" in selected:
+        from scipy import signal
+        ac = signal.fftconvolve(z, z[::-1], mode="full")[len(z)-1:len(z)+256]
+        ac = ac / ac[0]
+        crossing = np.flatnonzero(ac <= np.exp(-1))
+        if len(crossing):
+            j = int(crossing[0])
+            value = (j-1 + (ac[j-1]-np.exp(-1)) / (ac[j-1]-ac[j])) / 256.0 if j else 0.0
+            out["temporal|acf_decay_1e_s"] = float(value)
+    return out
+
+
+def _rest_fe_pcist_sample_windows(intervals, width, n=100, seed=42, max_level=2, *, sfreq=None):
+    """Disjoint-first/dyadic, farthest-first sampling on the final Raw sample grid."""
+    import math
+    import numbers
+    import numpy as np
+
+    if isinstance(sfreq, bool) or not isinstance(sfreq, numbers.Real) or not math.isfinite(sfreq) or sfreq <= 0:
+        raise ValueError("Sampler sfreq must be the positive finite final Raw sampling frequency")
+    if width < 2 or n < 1 or max_level not in range(9):
+        raise ValueError("Invalid PCIst sampler arguments")
+    intervals = [(int(a), int(b)) for a, b in intervals]
+    if any(a < 0 or b <= a for a, b in intervals):
+        raise ValueError("Invalid clean intervals")
+    if any(b > c for (_, b), (c, _) in zip(intervals, intervals[1:])):
+        raise ValueError("Intervals overlap or are unordered")
+    rng = np.random.default_rng(seed)
+    anchors, capacity = [], 0
+    for rid, (a, b) in enumerate(intervals):
+        count = (b-a) // width
+        if count:
+            capacity += count
+            phase = int(rng.integers(0, b-a-count*width+1))
+            anchors.append((rid, a, b, a+phase))
+    selected, seen = [], set()
+    minimum = int(np.ceil(width / (2**max_level)))
+    for level in range(max_level+1):
+        candidates = []
+        offsets = [0] if level == 0 else range(1, 2**level, 2)
+        for rid, a, b, anchor in anchors:
+            for offset in offsets:
+                shift = int(round(width * offset / (2**level)))
+                for j in range(-1, (b-a)//width+1):
+                    start = anchor + j*width + shift
+                    if a <= start and start+width <= b and start not in seen:
+                        candidates.append((start, rid, level))
+                        seen.add(start)
+        if not candidates:
+            continue
+        candidates = np.array(candidates, dtype=np.int64)
+        tie = rng.random(len(candidates))
+        available = np.ones(len(candidates), dtype=bool)
+        distances = (np.min(abs(candidates[:, 0, None] - np.array([s[0] for s in selected])), axis=1)
+                     if selected else np.full(len(candidates), np.inf))
+        while len(selected) < n:
+            valid = available & (distances >= minimum)
+            if not valid.any():
+                break
+            best_distance = np.max(distances[valid])
+            best = np.flatnonzero(valid & (distances == best_distance))
+            ix = best[np.argmax(tie[best])]
+            row = tuple(int(v) for v in candidates[ix])
+            selected.append(row)
+            available[ix] = False
+            distances = np.minimum(distances, abs(candidates[:, 0] - row[0]))
+        if len(selected) >= n:
+            break
+    rows = [dict(start=s, stop=s+width, run_id=r, level=l, selection_order=i)
+            for i, (s, r, l) in enumerate(selected)]
+    starts = sorted(r["start"] for r in rows)
+    unique, end = 0, -1
+    for start in starts:
+        unique += max(0, start+width-max(start, end))
+        end = max(end, start+width)
+    separation = int(min(np.diff(starts))) if len(starts) > 1 else None
+    qc = dict(requested=n, selected=len(rows), shortfall=n-len(rows), disjoint_capacity=capacity,
+              max_level_allowed=max_level, max_level_used=max((r["level"] for r in rows), default=None),
+              minimum_start_separation_samples=separation,
+              max_pairwise_overlap_fraction=max(0.0, 1-separation/width) if separation is not None else 0.0,
+              sfreq=float(sfreq), unique_samples=unique, unique_seconds=unique/float(sfreq), total_window_samples=len(rows)*width,
+              reused_sample_fraction=1-unique/(len(rows)*width) if rows else None)
+    return rows, qc
+
+
+def _rest_fe_pcist_transition_counts(distances, thresholds):
+    """Exact threshold-tie semantics of the original PCIst implementation."""
+    import numpy as np
+    lo = np.sort(np.minimum(distances[:, :-1], distances[:, 1:]).ravel())
+    hi = np.sort(np.maximum(distances[:, :-1], distances[:, 1:]).ravel())
+    return np.searchsorted(lo, thresholds, side="right") - np.searchsorted(hi, thresholds, side="right")
+
+
+def _rest_fe_pcist_prepare(raw, json_data):
+    """Preserve final REST preparation; only active Raw bads require a new reference."""
+    import mne
+
+    if not isinstance(raw, mne.io.BaseRaw):
+        raise TypeError("REST-PCIst requires the final MNE Raw object")
+    prepared = raw.copy().pick(mne.pick_types(raw.info, eeg=True, exclude=[])).load_data()
+    active_bad = [name for name in prepared.ch_names if name in raw.info.get("bads", [])]
+    if active_bad:
+        prepared.drop_channels(active_bad)
+    if len(prepared.ch_names) < 2:
+        raise ValueError("REST-PCIst requires at least two retained EEG channels")
+    if active_bad:
+        prepared.set_eeg_reference("average", projection=False, verbose=False)
+    historical = set(json_data.get("bad_channels") or []) | set(json_data.get("ICA_bad_channels_preserved") or [])
+    interpolated = set(json_data.get("REST_channels_interpolated") or []) | set(json_data.get("channels_interpolated_after_ica") or [])
+    recorded_reference = json_data.get("REST_final_reference", json_data.get("reference_after_ica"))
+    policy = dict(
+        channels=list(prepared.ch_names), active_bad_channels_excluded=active_bad,
+        historical_bad_channels_retained=sorted(historical & set(prepared.ch_names)),
+        recorded_interpolated_channels_retained=sorted(interpolated & set(prepared.ch_names)),
+        channel_policy="Preserve final EEG channels, including already interpolated channels; exclude only current Raw.info bads",
+        reference=("Average of remaining EEG channels after exclusion of active bads" if active_bad else
+                   "Final Raw reference preserved without additional rereferencing"),
+        reference_reapplied=bool(active_bad), input_reference_metadata=recorded_reference,
+        input_custom_ref_applied=int(raw.info.get("custom_ref_applied", 0)),
+        units="V (native MNE EEG values; no amplitude conversion)",
+        input_passband_hz=[float(raw.info.get("highpass", 0.)), float(raw.info.get("lowpass", raw.info["sfreq"]/2.))],
+        preprocessing="No filtering, interpolation or resampling added by REST-PCIst",
+    )
+    return prepared, policy
+
+
+def _rest_fe_pcist_config(json_data, sfreq):
+    """Resolve PCIst settings on the final Raw grid, with no analysis resampling."""
+    import math
+    import numbers
+    import numpy as np
+    from tmspath_pcist import pcist_baseline_windows
+
+    if isinstance(sfreq, bool) or not isinstance(sfreq, numbers.Real) or not math.isfinite(sfreq) or sfreq <= 0:
+        raise ValueError("PCIst sfreq must be the positive finite final Raw sampling frequency")
+    sfreq = float(sfreq)
+
+    def seconds(key, default):
+        value = json_data.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
+            raise ValueError(key + " must be a finite time in seconds")
+        return float(value)
+
+    epoch_start = seconds("epochs_timewindow_min", -.4)
+    epoch_end = seconds("epochs_timewindow_max", .4)
+    correction_start = seconds("baseline_cor_tmin", -.15)
+    correction_end = seconds("baseline_cor_tmax", 0.)
+    if not epoch_start < 0 < epoch_end:
+        raise ValueError("REST-PCIst epoch bounds must straddle the artificial zero")
+    if not epoch_start <= correction_start < correction_end <= epoch_end:
+        raise ValueError("REST-PCIst centering interval must be ordered and lie inside the epoch")
+    start_sample, end_sample = round(epoch_start*sfreq), round(epoch_end*sfreq)
+    times = np.arange(start_sample, end_sample+1, dtype=float)*1000/sfreq
+    if len(times) < 2 or not np.any(times == 0):
+        raise ValueError("Final sampling frequency cannot represent a PCIst epoch with an artificial zero")
+
+    def scalar(key, default, minimum=None, maximum=None, integer=False):
+        value = json_data.get(key, default)
+        kind = numbers.Integral if integer else numbers.Real
+        if (isinstance(value, bool) or not isinstance(value, kind) or not math.isfinite(value)
+                or minimum is not None and value < minimum
+                or maximum is not None and value > maximum):
+            raise ValueError("Invalid " + key)
+        return int(value) if integer else float(value)
+
+    def flag(key, default):
+        value = json_data.get(key, default)
+        if not isinstance(value, bool):
+            raise ValueError(key + " must be a boolean")
+        return value
+
+    def interval(key, default):
+        value = json_data.get(key, default)
+        if not isinstance(value, (tuple, list)) or len(value) != 2:
+            raise ValueError(key + " must contain two times in milliseconds")
+        if any(isinstance(v, bool) or not isinstance(v, numbers.Real) or not math.isfinite(v) for v in value):
+            raise ValueError("Invalid " + key)
+        lo, hi = map(float, value)
+        if not times[0] <= lo < hi <= times[-1]:
+            raise ValueError(key + " must lie inside the REST epoch (%g to %g ms)" % (times[0], times[-1]))
+        if np.count_nonzero((times >= lo) & (times < hi)) < 4:
+            raise ValueError(key + " contains fewer than four samples")
+        return (lo, hi)
+
+    params = dict(
+        baseline_window=interval("pcist_baseline_window_ms", (-150., -10.)),
+        response_window=interval("pcist_response_window_ms", (10., 300.)),
+        min_snr=scalar("pcist_min_snr", 1.1, minimum=0),
+        k=scalar("pcist_k", 1.2, minimum=1),
+        max_var=scalar("pcist_max_var", 99., minimum=1e-12, maximum=100),
+        n_steps=scalar("pcist_n_steps", 100, minimum=2, integer=True),
+        embed=flag("pcist_embed", False), avgref=False,
+        baseline_corr=flag("pcist_baseline_corr", False),
+    )
+    if params["baseline_window"][1] > 0 or params["response_window"][0] < 0:
+        raise ValueError("REST-PCIst requires baseline before and response after the artificial zero")
+    if params["embed"]:
+        params["L"] = scalar("pcist_embedding_dimension", 3, minimum=2, integer=True)
+        params["tau"] = scalar("pcist_embedding_delay_samples", 4, minimum=1, integer=True)
+    sweep = dict(enabled=flag("pcist_baseline_sweep", True),
+                 start_ms=scalar("pcist_baseline_sweep_start_ms", -300.),
+                 end_ms=scalar("pcist_baseline_sweep_end_ms", -10., maximum=0),
+                 step_ms=scalar("pcist_baseline_sweep_step_ms", 50., minimum=1e-12),
+                 min_duration_ms=scalar("pcist_baseline_sweep_min_duration_ms", 50., minimum=1e-12))
+    sweep["windows"] = pcist_baseline_windows(
+        **{key: sweep[key] for key in ("start_ms", "end_ms", "step_ms", "min_duration_ms")},
+        available_window_ms=(float(times[0]), float(times[-1])),
+    ) if sweep["enabled"] else []
+    for lo, hi in sweep["windows"]:
+        if np.count_nonzero((times >= lo) & (times < hi)) < 4:
+            raise ValueError("PCIst sweep baseline contains fewer than four samples")
+    if params["embed"]:
+        cut = (params["L"] - 1) * params["tau"]
+        for lo, hi in [params["baseline_window"], *sweep["windows"]]:
+            cropped_times = times[(times >= lo) & (times < params["response_window"][1])][cut:]
+            baseline_count = np.count_nonzero((cropped_times >= lo) & (cropped_times < hi))
+            response_count = np.count_nonzero(cropped_times >= params["response_window"][0])
+            if min(baseline_count, response_count) < 4:
+                raise ValueError("PCIst embedding leaves fewer than four baseline/response samples; "
+                                 "reduce embedding dimension/delay or extend the baseline")
+    correction_ms = [1000*correction_start, 1000*correction_end]
+    correction_mask = (times >= correction_ms[0]) & (times <= correction_ms[1])
+    if np.count_nonzero(correction_mask) < 2:
+        raise ValueError("PCIst centering interval contains fewer than two samples")
+    return dict(method_version="rest-pcist-3.2", parameters=params,
+                sfreq=sfreq, times_ms=times.tolist(), window_samples=len(times),
+                zero_index=-start_sample, requested_epoch_ms=[1000*epoch_start, 1000*epoch_end],
+                actual_epoch_ms=[float(times[0]), float(times[-1])],
+                correction_ms=correction_ms, correction_endpoint="inclusive, matching MNE baseline convention",
+                correction_samples=int(np.count_nonzero(correction_mask)),
+                baseline_sweep=sweep)
+
+
+def _rest_fe_pcist_calculate(x, config=None):
+    """One mean of artificial REST epochs: primary PCIst and baseline sweep.
+
+Center once on the configured inclusive baseline, default [-150, 0] ms, as MNE does. This linear operation
+equals averaging epochs centered on the same interval. Each baseline calls the
+original library afresh, including its component/SNR selection. The sweep
+median is separate. A mean that cancels to zero is a valid zero-complexity input.
+    """
+    import numpy as np
+    from PCIst import pci_st
+
+    if config is None:
+        raise ValueError("PCIst requires configuration resolved with the final Raw sampling frequency")
+    x = np.asarray(x, dtype=float)
+    times = np.asarray(config["times_ms"], dtype=float)
+    if x.ndim != 2 or x.shape[1] != len(times) or x.shape[0] < 2:
+        raise ValueError("PCIst requires >=2 channels and %d samples on the final Raw grid" % len(times))
+    if not np.isfinite(x).all():
+        raise ValueError("Invalid PCIst mean: nonfinite input")
+    lo, hi = config["correction_ms"]
+    x = x - x[:, (times >= lo) & (times <= hi)].mean(axis=1, keepdims=True)
+    params = dict(config["parameters"])
+
+    def calculate(baseline_window):
+        current = dict(params, baseline_window=tuple(baseline_window))
+        # Do not crop to the primary baseline: longer sweep intervals need the full pre.
+        # Match the authors' SNR rules: +inf passes, NaN is not selected.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            result = pci_st.calc_PCIst(x, times, full_return=True, **current)
+            n_before_snr = min(len(result["eigenvalues"]),
+                               int(pci_st.calc_maxdim(result["eigenvalues"], params["max_var"])))
+        value = float(result["PCI"])
+        if not np.isfinite(value):
+            raise ValueError("Nonfinite PCIst result")
+        return dict(value=value, n_dims=int(result["n_dims"]),
+                    dnst=[float(v) for v in result["dNST"]],
+                    n_before_snr=n_before_snr)
+
+    primary = calculate(params["baseline_window"])
+    primary["mean_flat_after_centering"] = bool(not np.any(np.ptp(x, axis=1) > 0))
+    sweep_config = config["baseline_sweep"]
+    rows = []
+    for baseline_window in sweep_config["windows"]:
+        row = dict(baseline_window_ms=list(baseline_window))
+        try:
+            row.update(calculate(baseline_window), status="ok")
+        except Exception as error:
+            row.update(value=None, n_dims=None, status="error", error=type(error).__name__ + ": " + str(error))
+        rows.append(row)
+    values = np.asarray([r["value"] for r in rows if r["status"] == "ok"], dtype=float)
+    n_error = len(rows) - len(values)
+    primary["baseline_sweep"] = dict(
+        enabled=sweep_config["enabled"],
+        status=("disabled" if not sweep_config["enabled"] else
+                "ok" if not n_error else "partial" if len(values) else "failed"),
+        windows=rows, n_valid=len(values), n_error=n_error,
+        median=float(np.median(values)) if len(values) else None,
+        iqr=float(np.subtract(*np.percentile(values, [75, 25]))) if len(values) else None,
+        mean=float(np.mean(values)) if len(values) else None,
+        std=float(np.std(values, ddof=1)) if len(values) > 1 else (0. if len(values) else None),
+    )
+    return primary
+
+
+def _rest_fe_temporal(raw, json_data, selected, options=None):
+    """Extract selected temporal families without I/O or changing inputs.
+
+    Returned metrics use the historical flattened keys and None for unavailable
+    values. Dependencies are imported only for requested calculations. No model,
+    reference population, clinical label, or cached result is consulted.
+    """
+    import numpy as np
+
+    groups = {"lz": ("lz|mean",),
+              "hjorth": ("temporal|hjorth_mobility_per_s", "temporal|hjorth_complexity"),
+              "permutation_entropy": ("temporal|permutation_entropy_m5_delay2",),
+              "sample_entropy": ("temporal|sample_entropy_m2_r02",),
+              "acf_decay": ("temporal|acf_decay_1e_s",),
+              "rms_variability": ("temporal|rms_robust_variability",),
+              "rest_pcist": ("rest_pcist|mean", "rest_pcist|std")}
+    if isinstance(selected, str):
+        raise ValueError("selected must be a sequence of temporal selectors")
+    try:
+        requested = list(selected)
+        if not all(isinstance(group, str) for group in requested):
+            raise ValueError("Temporal selectors must be strings")
+        invalid = set(requested)-set(groups)
+    except (TypeError, ValueError):
+        raise ValueError("Invalid temporal selectors") from None
+    if invalid:
+        raise ValueError("Unknown temporal selectors: " + ", ".join(sorted(invalid)))
+    requested = list(dict.fromkeys(requested))
+    opts = _rest_fe_temporal_options(options)
+    metrics = {key: None for group in requested for key in groups[group]}
+    diagnostics = dict(status="ok", selected=requested, options=opts, errors={}, warnings=[], groups={})
+    if not requested:
+        return metrics, diagnostics
+
+    def fail(group, error):
+        diagnostics["errors"][group] = type(error).__name__ + ": " + str(error)
+        diagnostics["groups"][group] = dict(status="failed", reason=diagnostics["errors"][group])
+
+    if "lz" in requested:
+        try:
+            from antropy import lziv_complexity
+            good = _rest_fe_good_raw(raw, json_data).load_data()
+            good.resample(128, n_jobs=1, verbose=False)
+            valid = _rest_fe_valid_mask(good)
+            data = good.get_data()
+            width = round(opts["lz_window_seconds"]*128)
+            starts = [s for a, b in _rest_fe_runs(valid) for s in range(a, b-width+1, width)]
+            values = [lziv_complexity(v > np.median(v), normalize=True)
+                      for s in starts for v in data[:, s:s+width]]
+            if values:
+                value = float(np.mean(values))
+                metrics["lz|mean"] = value if np.isfinite(value) else None
+            diagnostics["groups"]["lz"] = dict(
+                status="ok" if metrics["lz|mean"] is not None else "unavailable",
+                n_windows=len(starts), sfreq=128, window_seconds=opts["lz_window_seconds"],
+                overlap=0, channels=list(good.ch_names),
+                channel_policy="Exclude bad EEG channels; retain their saved reference",
+                binarization="Strictly greater than each window's median", normalized=True,
+                aggregation="Mean across windows and good channels",
+                resampling="MNE Raw.resample, historical 128-Hz procedure",
+                reason="" if values else "No complete valid LZ window")
+        except Exception as error:
+            fail("lz", error)
+
+    six = [g for g in requested if g not in ("lz", "rest_pcist")]
+    if six:
+        active = list(six)
+        for group in ("permutation_entropy", "sample_entropy"):
+            if group in active:
+                try:
+                    __import__("antropy")
+                except ImportError as error:
+                    fail(group, error)
+                    active.remove(group)
+        if active:
+            try:
+                from scipy import signal
+                prepared = raw.copy().load_data().pick("eeg", exclude=[])
+                drop = [c for c in ("TP9", "TP10", "A1", "A2") if c in prepared.ch_names]
+                if drop:
+                    prepared.drop_channels(drop)
+                bad = sorted((set(json_data.get("bad_channels", []))
+                              | set(json_data.get("ICA_bad_channels_preserved", []))
+                              | set(prepared.info["bads"])) & set(prepared.ch_names))
+                if bad:
+                    prepared.info["bads"] = bad
+                    prepared.interpolate_bads(reset_bads=True, verbose=False)
+                prepared.set_eeg_reference("average", projection=False, verbose=False)
+                valid = _rest_fe_valid_mask(prepared)
+                source_fs = float(prepared.info["sfreq"])
+                up, down = _rest_fe_temporal_resample_ratio(source_fs, 256)
+                data = prepared.get_data()
+                width = round(opts["window_seconds"]*256)
+                windows = []
+                for a, b in _rest_fe_runs(valid):
+                    if b-a < source_fs:
+                        continue
+                    z = signal.resample_poly(data[:, a:b], up, down, axis=-1, padtype="line").astype(np.float32)
+                    windows.extend(z[:, s:s+width] for s in range(0, z.shape[1]-width+1, width))
+                common = dict(n_windows=len(windows), usable_window_seconds=len(windows)*opts["window_seconds"],
+                              sfreq=256, window_seconds=opts["window_seconds"], overlap=0,
+                              minimum_windows=opts["min_windows"], channels=list(prepared.ch_names),
+                              interpolated_channels=bad, excluded_mastoids=drop,
+                              reference="Average of retained EEG channels after bad-channel interpolation",
+                              aggregation="Median across windows per channel, then median across channels",
+                              standardization="Within-window mean removal and population SD normalization; RMS uses original amplitude",
+                              input_passband_hz=[float(raw.info.get("highpass", 0)), float(raw.info.get("lowpass", source_fs/2))])
+                if len(windows) < opts["min_windows"]:
+                    for group in active:
+                        diagnostics["groups"][group] = dict(common, status="unavailable", reason="Too few complete valid temporal windows")
+                else:
+                    windowed = np.stack(windows, axis=1)
+                    within = [g for g in active if g != "rms_variability"]
+                    records = [[_rest_fe_temporal_window(z, within) for z in ch] for ch in windowed] if within else None
+                    for group in within:
+                        fractions = {}
+                        for key in groups[group]:
+                            values = np.array([[r[key] if r[key] is not None else np.nan for r in ch] for ch in records])
+                            fractions[key] = float(np.isfinite(values).mean())
+                            per_channel = [float(np.median(v[np.isfinite(v)])) for v in values if np.isfinite(v).any()]
+                            if per_channel:
+                                metrics[key] = float(np.median(per_channel))
+                        complete = all(metrics[k] is not None for k in groups[group])
+                        diagnostics["groups"][group] = dict(common, status="ok" if complete else "unavailable",
+                                                              valid_fraction=fractions)
+                        if any(v <= .95 for v in fractions.values()):
+                            diagnostics["warnings"].append(group + ": <=95% of channel-window values are finite")
+                    if "rms_variability" in active:
+                        rms = np.sqrt(np.mean((windowed-windowed.mean(2, keepdims=True))**2, axis=2))
+                        med = np.median(rms, axis=1)
+                        with np.errstate(divide="ignore", invalid="ignore"):
+                            variability = (np.quantile(rms, .75, axis=1)-np.quantile(rms, .25, axis=1))/1.3489795003921634/med
+                        if np.isfinite(variability).all():
+                            metrics["temporal|rms_robust_variability"] = float(np.median(variability))
+                        diagnostics["groups"]["rms_variability"] = dict(common,
+                            status="ok" if metrics["temporal|rms_robust_variability"] is not None else "unavailable",
+                            definition="Median across channels of IQR(window RMS)/(1.3489795003921634*median(window RMS))",
+                            valid_channel_fraction=float(np.isfinite(variability).mean()))
+                    if "permutation_entropy" in active:
+                        diagnostics["groups"]["permutation_entropy"]["parameters"] = dict(order=5, delay_samples=2, normalize=True)
+                    if "sample_entropy" in active:
+                        diagnostics["groups"]["sample_entropy"]["parameters"] = dict(order=2, tolerance=.2, metric="chebyshev", units="nats")
+                    if "acf_decay" in active:
+                        diagnostics["groups"]["acf_decay"]["definition"] = "Biased normalized ACF, first 1/e crossing, linearly interpolated within 1 s; no crossing remains missing"
+            except Exception as error:
+                for group in active:
+                    for key in groups[group]:
+                        metrics[key] = None
+                    fail(group, error)
+
+    if "rest_pcist" in requested:
+        warning = "REST-PCIst on repeated averages of spontaneous epochs is exploratory, without a TMS perturbation; replicas reuse one recording and are not independent observations."
+        diagnostics["warnings"].append(warning)
+        try:
+            from PCIst import pci_st  # Import only when this selector is requested.
+            prepared, preparation = _rest_fe_pcist_prepare(raw, json_data)
+            source_fs = float(prepared.info["sfreq"])
+            pcist_config = _rest_fe_pcist_config(json_data, sfreq=source_fs)
+            data, valid = prepared.get_data(), _rest_fe_valid_mask(prepared)
+            width = pcist_config["window_samples"]
+            zero_index = pcist_config["zero_index"]
+            guard = int(np.ceil(.25*source_fs))
+            intervals = [(int(a+guard), int(b-guard)) for a, b in _rest_fe_runs(valid)
+                         if b-a >= width+2*guard]
+            n_trials = opts["pcist_windows"]
+            n_replicates = opts["pcist_replicates"]
+            seed_sequences = np.random.SeedSequence(opts["pcist_seed"]).spawn(n_replicates)
+            records, trial_sets, all_used_windows = [], [], []
+            for replica_index, seed_sequence in enumerate(seed_sequences):
+                replica_seed = int(seed_sequence.generate_state(1)[0])
+                row = dict(replica_id=replica_index+1, seed=replica_seed,
+                           spawn_key=list(seed_sequence.spawn_key),
+                           n_trials_requested=n_trials, n_trials_selected=0, n_trials_used=0,
+                           status="unavailable", value=None, n_dims=None,
+                           sampling={}, windows=[], baseline_sweep=None)
+                try:
+                    windows, qc = _rest_fe_pcist_sample_windows(
+                        intervals, width, n=n_trials, seed=replica_seed,
+                        max_level=opts["pcist_max_level"], sfreq=source_fs)
+                    row.update(n_trials_selected=len(windows), sampling=qc,
+                               windows=[dict(window,
+                                   source_start_seconds=window["start"]/source_fs,
+                                   source_stop_seconds=window["stop"]/source_fs,
+                                   artificial_zero_seconds=(window["start"]+zero_index)/source_fs)
+                                   for window in windows])
+                    if len(windows) != n_trials:
+                        row["reason"] = "Exactly %d valid epochs are required for an average; sampler found %d" % (n_trials, len(windows))
+                        records.append(row)
+                        continue
+                    starts = [int(window["start"]) for window in windows]
+                    if len(set(starts)) != n_trials:
+                        raise ValueError("An averaged replica cannot contain the same epoch more than once")
+                    # No epochs x channels x samples stack: one accumulator per replica.
+                    average = np.zeros((data.shape[0], width), dtype=np.float64)
+                    flat_trials = 0
+                    for window in windows:
+                        epoch = data[:, window["start"]:window["stop"]]
+                        if epoch.shape != average.shape or not np.isfinite(epoch).all():
+                            raise ValueError("Sampler returned an incomplete or nonfinite epoch")
+                        average += epoch
+                        flat_trials += int(not np.any(np.ptp(epoch, axis=1) > 0))
+                    average /= n_trials
+                    row.update(n_trials_used=n_trials, n_flat_trials=flat_trials)
+                    trial_sets.append(tuple(sorted(starts)))
+                    all_used_windows.extend((window["start"], window["stop"]) for window in windows)
+                    row.update(_rest_fe_pcist_calculate(average, pcist_config), status="ok")
+                except Exception as error:
+                    row.update(status="error", value=None, error=type(error).__name__+": "+str(error))
+                records.append(row)
+            successes = [r for r in records if r["status"] == "ok"]
+            values = np.asarray([r["value"] for r in successes], dtype=float)
+            errors = sum(r["status"] == "error" for r in records)
+            unavailable = sum(r["status"] == "unavailable" for r in records)
+            if len(values):
+                metrics["rest_pcist|mean"] = float(np.mean(values))
+            if len(values) >= 2:
+                metrics["rest_pcist|std"] = float(np.std(values, ddof=1))
+            sweeps = [r["baseline_sweep"] for r in successes]
+            sweep_medians = np.asarray([s["median"] for s in sweeps if s["median"] is not None], dtype=float)
+            sweep_errors = sum(s["n_error"] for s in sweeps)
+            sweep_enabled = pcist_config["baseline_sweep"]["enabled"]
+            complete_sweeps = sum(s["status"] == "ok" for s in sweeps)
+            sweep_status = ("disabled" if not sweep_enabled else
+                            "ok" if complete_sweeps == n_replicates and len(sweep_medians) >= 2 else
+                            "partial" if len(sweep_medians) else "unavailable")
+            sweep_summary = dict(
+                status=sweep_status, parameters=pcist_config["baseline_sweep"],
+                aggregation="arithmetic mean and sample standard deviation (ddof=1) across valid replicas of each averaged replica's median over valid baseline-sweep PCIst values",
+                mean=float(np.mean(sweep_medians)) if len(sweep_medians) else None,
+                std=float(np.std(sweep_medians, ddof=1)) if len(sweep_medians) >= 2 else None,
+                std_ddof=1,
+                n_valid_replicates=len(sweep_medians), n_complete_replicates=complete_sweeps,
+                n_failed_baselines=sweep_errors,
+                n_expected_baselines_per_replica=len(pcist_config["baseline_sweep"]["windows"]),
+            )
+            if sweep_enabled and len(sweep_medians) < 2:
+                sweep_summary["reason"] = (
+                    "Sample standard deviation (ddof=1) requires at least two valid replicas; one sweep median is available"
+                    if len(sweep_medians) else
+                    "No valid replica sweep medians; arithmetic mean and sample standard deviation are unavailable")
+            distinct_sets = len(set(trial_sets))
+            repeated_sets = len(trial_sets)-distinct_sets
+            union_samples, union_end = 0, -1
+            for start, stop in sorted(all_used_windows):
+                union_samples += max(0, stop-max(start, union_end))
+                union_end = max(union_end, stop)
+            total_samples = len(all_used_windows)*width
+            sampling_summary = dict(
+                algorithm="Independent child seeds; disjoint-first/dyadic candidates, farthest-first selection within each replica",
+                seed_derivation="numpy.random.SeedSequence(base_seed).spawn(B), one uint32 state per child",
+                max_level=opts["pcist_max_level"], n_eligible_segments=len(intervals),
+                eligible_intervals_samples=[list(interval) for interval in intervals],
+                n_distinct_trial_sets=distinct_sets, n_repeated_trial_sets=repeated_sets,
+                n_distinct_epoch_starts=len({start for start, stop in all_used_windows}),
+                n_total_epoch_instances=len(all_used_windows),
+                unique_source_samples=union_samples, unique_source_seconds=union_samples/source_fs,
+                reused_sample_fraction=1-union_samples/total_samples if total_samples else None,
+                reuse_between_replicates="Allowed, including repeated complete sets; not independent biological observations",
+            )
+            state = ("ok" if len(values) == n_replicates and len(values) >= 2 and not sweep_errors else
+                     "partial" if len(values) else "unavailable")
+            diagnostics["groups"]["rest_pcist"] = dict(
+                preparation, status=state, experimental_warning=warning,
+                method_version=pcist_config["method_version"],
+                analysis_unit="Arithmetic mean of exactly N complete REST epochs per replica",
+                sfreq=source_fs, input_sfreq=float(raw.info["sfreq"]), resampled=False,
+                window_samples=width, zero_index=zero_index,
+                requested_epoch_ms=pcist_config["requested_epoch_ms"], actual_epoch_ms=pcist_config["actual_epoch_ms"],
+                guard_seconds=.25, guard_samples=guard, raw_first_time_seconds=float(prepared.first_time),
+                seed=opts["pcist_seed"], n_trials_per_average=n_trials,
+                n_replicates_requested=n_replicates, n_valid_replicates=len(values),
+                n_error_replicates=errors, n_unavailable_replicates=unavailable,
+                n_valid=len(values), n_error=errors,
+                parameters=dict(tmin_ms=pcist_config["requested_epoch_ms"][0],
+                    tmax_ms=pcist_config["requested_epoch_ms"][1],
+                    baseline_ms=list(pcist_config["parameters"]["baseline_window"]),
+                    response_ms=list(pcist_config["parameters"]["response_window"]),
+                    correction_ms=pcist_config["correction_ms"],
+                    correction_endpoint=pcist_config["correction_endpoint"],
+                    correction_samples=pcist_config["correction_samples"],
+                    **pcist_config["parameters"]),
+                centering="After averaging, subtract each channel mean on inclusive [%g, %g] ms, equivalent to averaging identically centered epochs" % tuple(pcist_config["correction_ms"]),
+                primary_aggregation="Arithmetic mean and sample standard deviation (ddof=1) across valid replicas of PCIst calculated on each N-epoch mean, with the configured fixed baseline",
+                std_ddof=1,
+                baseline_sweep=sweep_summary, sampling=sampling_summary, replicates=records,
+                n_distinct_trial_sets=distinct_sets, n_repeated_trial_sets=repeated_sets,
+                zero_fraction=float(np.mean(values == 0)) if len(values) else None,
+                no_components_fraction=float(np.mean([r["n_dims"] == 0 for r in successes])) if successes else None,
+                flat_mean_fraction=float(np.mean([r.get("mean_flat_after_centering", False) for r in successes])) if successes else None,
+            )
+            if len(values) < 2:
+                diagnostics["groups"]["rest_pcist"]["reason"] = (
+                    "Sample standard deviation (ddof=1) requires at least two valid replicas; the arithmetic mean of the one valid replica remains available"
+                    if len(values) else
+                    "No valid averaged PCIst replicas; arithmetic mean and sample standard deviation are unavailable")
+                diagnostics["warnings"].append("REST-PCIst: " + diagnostics["groups"]["rest_pcist"]["reason"])
+            if errors:
+                diagnostics["errors"]["rest_pcist"] = str(errors) + " averaged PCIst replicas failed; see replica diagnostics"
+            if sweep_errors:
+                diagnostics["errors"]["rest_pcist_baseline_sweep"] = str(sweep_errors) + " baseline calculations failed; see replica diagnostics"
+            if unavailable:
+                diagnostics["warnings"].append("REST-PCIst: %d replicas unavailable because they did not contain exactly %d epochs; no partial average was computed" % (unavailable, n_trials))
+            if repeated_sets:
+                diagnostics["warnings"].append("REST-PCIst: %d repeated complete trial sets across %d sampled replicas; retained without conditioning the sampling distribution" % (repeated_sets, len(trial_sets)))
+            if preparation["active_bad_channels_excluded"]:
+                diagnostics["warnings"].append("REST-PCIst: active Raw bad channels excluded and the remaining EEG channels rereferenced to their average")
+        except Exception as error:
+            fail("rest_pcist", error)
+    count = sum(value is not None for value in metrics.values())
+    if diagnostics["errors"] or count != len(metrics) or any(v.get("status") == "partial" for v in diagnostics["groups"].values()):
+        diagnostics["status"] = "partial" if count else "failed"
+    diagnostics["n_available"] = count
+    diagnostics["n_requested"] = len(metrics)
+    return metrics, diagnostics
+
+
 def extractRestFeatures(
     postICA_rest,
     json_data,
@@ -10698,8 +12319,40 @@ def extractRestFeatures(
     baseline=(-0.1,-0.01),
     pcist_baseline_window_ms=(-100,-10),
     pcist_response_window_ms=(10,300),
-    save=True
+    save=True,
+    *,
+    temporal=None,
+    connectivity=None,
+    spectral=None,
+    feature_options=None,
+    profile=None
 ):
+    """Extract REST features, optionally selecting three physiological families.
+
+    The report61 profile uses the saved final FIF and the complete 61-feature panel.
+    A custom selection remains available for independent exploratory work.
+    Pass temporal, connectivity and/or spectral lists to compute only those
+    selectors. In selective mode None/[] disables a family. Omitting all lists
+    preserves the previous extraction, including TEP-trigger-aligned controls.
+    See getRestFeatureCatalog() and REST_FEATURES.md for supported selectors.
+    """
+    if profile not in (None, "report61", "legacy"):
+        raise ValueError("Unknown REST extraction profile: " + str(profile))
+    custom = any(value is not None for value in (temporal, connectivity, spectral, feature_options))
+    if profile == "report61" and custom:
+        raise ValueError("The fixed report61 profile does not accept a custom feature list")
+    auto_report = (json_data.get("REST_feature_profile") == "report61" or
+                   str(json_data.get("REST_feature_method_version", "")).startswith("rest-selected-report61-"))
+    if profile == "report61" or (profile is None and auto_report and not custom):
+        from rest.rest61_pipeline import extract_report61
+        return extract_report61(json_data, experiment_dir, sub, save=save)
+    if any(value is not None for value in (temporal, connectivity, spectral)):
+        return _extract_selected_rest_features(
+            postICA_rest, json_data, experiment_dir, sub,
+            temporal, connectivity, spectral, feature_options, save,
+        )
+    if feature_options is not None:
+        raise ValueError("feature_options requires an explicit temporal, connectivity or spectral list.")
     import importlib
     import json
     import shutil
@@ -11679,12 +13332,19 @@ def saveLoadTestFinal(
         ) as f:
             pickle.dump(final_data,f)
 
-        json_data=plot_final_rest_spectral_summary(
-            rest_final=final_data,
-            json_data=json_data,
-            experiment_dir=experiment_dir,
-            sub=sub
-        )
+        # report61 already rendered the spectral and lateral panels using the
+        # exact spectra and paired PCIst measurements saved with the metrics.
+        if (str(json_data.get("REST_feature_method_version", "")).startswith("rest-selected-report61-")
+                and json_data.get("REST_selected_features_saved")):
+            if not Path(json_data["REST_final_spectral_summary_plot"]).is_file():
+                raise FileNotFoundError("Run the report61 extraction to generate its summary figure")
+        else:
+            json_data=plot_final_rest_spectral_summary(
+                rest_final=final_data,
+                json_data=json_data,
+                experiment_dir=experiment_dir,
+                sub=sub
+            )
 
     json_data["final_data_saved"]=final_data is not None
     json_data["final_data_type"]="REST_final"
@@ -11695,7 +13355,7 @@ def saveLoadTestFinal(
 
     with open(
         Path(experiment_dir)/f"{sub}_pars.json",
-        "w"
+        "w", encoding="utf-8"
     ) as f:
         json.dump(
             json_data_clean,
@@ -15936,7 +17596,7 @@ def save_rest_ica_reports(
             fmin=float(
                 json_data.get(
                     "l_freq",
-                    0.5
+                    0.1
                 )
             ),
             fmax=float(
