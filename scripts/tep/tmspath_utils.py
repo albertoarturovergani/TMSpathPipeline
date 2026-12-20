@@ -63,12 +63,22 @@ import mne_connectivity
 from mne_icalabel import label_components
 from pyprep.find_noisy_channels import NoisyChannels
 from pyprep.prep_pipeline import PrepPipeline
-from fooof import FOOOF
+# FOOOF 1.1 installs its own "always" filter on import. Keep it local and
+# relay unrelated warnings, including any from optional dependencies.
+with warnings.catch_warnings(record=True) as _fooof_warnings:
+    from fooof import FOOOF
+for _warning in _fooof_warnings:
+    if (_warning.category is DeprecationWarning and
+            str(_warning.message).lstrip().startswith("The `fooof` package is being deprecated")):
+        continue
+    warnings.warn_explicit(_warning.message, _warning.category, _warning.filename, _warning.lineno)
+del _fooof_warnings
 from fooof.sim.gen import gen_power_spectrum
 from fooof.sim.utils import set_random_seed
 from fooof.plts.spectra import plot_spectra
 from fooof.plts.annotate import plot_annotated_model
 from common import tmspath_utils_adj
+from common.eeg_filters import sync_ascii_filter_info
 
 
 def import_modules():
@@ -84,8 +94,6 @@ def import_modules():
     import pickle
     import random
     import warnings
-    # Suppress warnings
-    warnings.filterwarnings('ignore')
     
     from datetime import datetime
     from pathlib import Path
@@ -702,6 +710,10 @@ def directorySetup(json_data):
         json_data["subject"]
     ).strip().upper()
 
+    json_data.pop("TEP_edf_filter_metadata", None)
+    json_data.setdefault("do_pcist", True)
+    json_data.setdefault("pcist_baseline_sweep", False)
+    json_data.setdefault("do_black_white_panel", True)
     pipeline_info=load_pipeline_version()
     json_data.update(pipeline_info)
 
@@ -819,6 +831,8 @@ def directorySetup(json_data):
 
     json_data["analysis_id"] = experiment_path.name
     json_data["output_directory"] = str(experiment_path)
+    from tep.output_guide import write_output_guide
+    write_output_guide(experiment_path)
     json_data["tep_directory_structure"]=list(
         subdirs
     )
@@ -968,6 +982,7 @@ def load_pipeline_version(version_file=None):
 def loadEDF(json_data, fileName):
     edf = json_data.get("input_file") or str(fileName) + ".EDF"
     raw = mne.io.read_raw(str(edf), preload=True)
+    sync_ascii_filter_info(raw, json_data)
     channel_types = raw.get_channel_types()
     raw.rename_channels({'EEG FPz': 'EEG Fpz'})
         
@@ -1178,13 +1193,13 @@ def computeBasicSteps(raw, events, json_data, experiment_dir, sub,
         )
 
     if json_data['do_prepare_epochs']:
-        print(f"🔧 [{sub}] Step 4: Creating the final epochs")
+        print(f"🔧 [{sub}] Step 4: Creating pre-ICA epochs")
         epochs, json_data = prepare_epochs(raw, events, temp_epochs, json_data, experiment_dir, sub)
 
     else:
         epochs = raw
         temp_epochs = raw
-    print(f"✅ [{sub}] Final epoch information")
+    print(f"✅ [{sub}] Epoch information before detrending and ICA")
     print(epochs.info)
 
     if computeFOOOF:
@@ -1659,6 +1674,17 @@ import pickle
 import matplotlib.pyplot as plt
 from pathlib import Path
 
+def _set_ascii_filter_info(inst, params, stage, upper_key):
+    """Report the completed pipeline filter on the ASCII samples in the EDF container."""
+    if str(params.get("dataType", "")).upper() != "ASCII":
+        return
+    sync_ascii_filter_info(inst, params, lowpass_key=upper_key)
+    params.setdefault("TEP_applied_filters", {})[stage] = {
+        "highpass_hz": inst.info["highpass"], "lowpass_hz": inst.info["lowpass"],
+        "samples": "synthetic" if params.get("data_replaced_with_synthetic_tep") else "ASCII",
+    }
+
+
 def filter_and_plot_raw(raw, json_data, experiment_dir, sub, figsize=(10, 6), subPath='1.basic'):
     print('DO-BROADBAND------------------------------------')
 
@@ -1670,6 +1696,7 @@ def filter_and_plot_raw(raw, json_data, experiment_dir, sub, figsize=(10, 6), su
         verbose=True
     )
 
+    _set_ascii_filter_info(raw, json_data, "broadband", "broad_band_h_freq")
     # === PSD after broadband filtering
     fig = raw.plot_psd(fmin=json_data['l_freq'], fmax=json_data['broad_band_h_freq'], xscale='log', show=False)
     fig.set_size_inches(figsize)
@@ -3586,7 +3613,7 @@ def compute_pcist_baseline_sweep(
     import matplotlib.pyplot as plt
     from common.tmspath_pcist import pcist_baseline_windows
 
-    if not bool(json_data.get("pcist_baseline_sweep",True)):
+    if not bool(json_data.get("pcist_baseline_sweep", False)):
         return None,None
 
     out_dir=Path(out_dir)
@@ -3980,13 +4007,13 @@ def compute_pcist(postICA_final,json_data,experiment_dir,sub):
         "baseline_window":tuple(
             json_data.get(
                 "pcist_baseline_window_ms",
-                (-400,-50)
+                (-150,-10)
             )
         ),
         "response_window":tuple(
             json_data.get(
                 "pcist_response_window_ms",
-                (0,300)
+                (10,300)
             )
         ),
         "k":float(
@@ -6910,12 +6937,8 @@ def extractFeatures(
         )
     )
 
-    compute_pcist_feature=bool(
-        json_data.get(
-            "do_pcist",
-            False
-        )
-    )
+    compute_pcist_feature = bool(json_data.setdefault("do_pcist", compute_standard))
+    json_data.setdefault("pcist_baseline_sweep", False)
 
     compute_fooof=bool(
         json_data.get(
@@ -8318,7 +8341,8 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
             print(f"🖱️ Manual ICA check. Preselected exclusions: {ica.exclude}")
             ica = tmspath_utils_adj.ICApp(
                 ica,
-                epochs_ica.copy()
+                epochs_ica.copy(),
+                do_black_white_panel=json_data.get("do_black_white_panel", True)
             )
 
         except ImportError:
@@ -8390,6 +8414,7 @@ def postICAsteps(postICA_raw, json_data, experiment_dir, sub):
         verbose=True
     )
 
+    _set_ascii_filter_info(postICA_final, json_data, "final", "h_freq")
     newrate = json_data["sfreq"]
     postICA_final = postICA_final.resample(sfreq=newrate)
 
@@ -8421,6 +8446,8 @@ def postICAsteps(postICA_raw, json_data, experiment_dir, sub):
     json_data["channel_interpolation_timing"] = "after_ica"
     json_data["reference_after_ica"] = "average"
     json_data["postICA_final_channels"] = list(ch_names)
+    print(f"[{sub}] Final TEP filter: {postICA_final.info['highpass']:g} to "
+          f"{postICA_final.info['lowpass']:g} Hz")
 
     pkl_dir = Path(experiment_dir) / "7.pkls"
     pkl_dir.mkdir(parents=True, exist_ok=True)
@@ -9209,7 +9236,7 @@ import seaborn as sns
 from mne.filter import filter_data
 
 def extract_psd_features(epochs, note, experiment_dir, json_data):
-    save_dir = Path(experiment_dir) / '7.FOOOF' / note
+    save_dir = Path(experiment_dir) / '6.FOOOF' / note
     save_dir.mkdir(parents=True, exist_ok=True)
 
     sfreq = epochs.info['sfreq']
@@ -11979,6 +12006,8 @@ def init_notes(json_data,experiment_dir,sub,pipeline="TEP"):
         "do_ica":"Enable independent component analysis (ICA).",
         "do_ica_continuum":"Run preliminary ICA on the continuous signal.",
         "do_ica_manualCheck":"Open the manual ICA component review.",
+        "do_black_white_panel":"Show excluded ICA scalp maps in gray during review.",
+        "pcist_baseline_sweep":"Run the optional baseline sensitivity analysis after the standard PCIst.",
         "do_ica_automaticRej":"Exclude ICA components automatically using ICLabel.",
         "do_label_prob_threshold":"Minimum ICLabel probability for automatic component exclusion.",
         "do_ica_eigThresh":"Percentile used to set the eigenvalue threshold for ICA.",
@@ -14500,6 +14529,7 @@ def saveLoadTestFinal(
     from datetime import datetime
     import json
 
+    json_data.pop("TEP_edf_filter_metadata", None)
     if postICA_final is None:
         raise ValueError(
             "saveLoadTestFinal received postICA_final=None."
@@ -14740,6 +14770,10 @@ def saveLoadTestFinal(
             error
         )
 
+    from tep.output_guide import write_output_guide
+    guide = write_output_guide(experiment_dir)
+    if guide is not None:
+        print("Output guide:", guide)
     return json_data
 
 

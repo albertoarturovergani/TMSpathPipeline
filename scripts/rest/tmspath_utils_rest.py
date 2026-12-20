@@ -69,6 +69,7 @@ from fooof.sim.utils import set_random_seed
 from fooof.plts.spectra import plot_spectra
 from fooof.plts.annotate import plot_annotated_model
 from common import tmspath_utils_adj
+from common.eeg_filters import sync_ascii_filter_info
 
 
 def import_modules():
@@ -484,6 +485,7 @@ def rest_paths(experiment_dir):
 
 def loadEDF(json_data, fileName):
     raw = mne.io.read_raw(fileName+'.EDF', preload=True)
+    sync_ascii_filter_info(raw, json_data)
     channel_types = raw.get_channel_types()
     raw.rename_channels({'EEG FPz': 'EEG Fpz'})
         
@@ -4525,6 +4527,7 @@ def ICAcontinuum_manual_from_computeBasicSteps(
             labels=labels,
             probabilities=probabilities,
             preselected=auto_exclude,
+            do_black_white_panel=json_data.get("do_black_white_panel", True),
             combine_mode=str(
                 json_data.get(
                     "ICA_manualCombinationMode",
@@ -5854,7 +5857,8 @@ def select_ica_components_by_topomap_buttons(
     probabilities=None,
     preselected=None,
     ncols=8,
-    title="Select ICs by TOPOGRAPHY"
+    title="Select ICs by TOPOGRAPHY",
+    do_black_white_panel=True
 ):
     import math
     import numpy as np
@@ -5995,7 +5999,13 @@ def select_ica_components_by_topomap_buttons(
 
     fig.canvas.draw()
 
+    original_maps = [ax.images[0].get_cmap() for ax in axes]
+
     def update_button(button,ic):
+        gray = do_black_white_panel and ic in selected
+        image = axes[ic].images[0]
+        image.set_cmap("Greys" if gray else original_maps[ic])
+        image.set_alpha(0.55 if gray else 1.0)
         button.label.set_text(
             button_text(ic)
         )
@@ -6576,7 +6586,8 @@ def select_ica_components_topo_psd_gui(
     ncols_psd=4,
     nrows_psd=3,
     fmin=0.5,
-    fmax=50
+    fmax=50,
+    do_black_white_panel=True
 ):
     topo_selected=select_ica_components_by_topomap_buttons(
         ica=ica,
@@ -6585,6 +6596,7 @@ def select_ica_components_topo_psd_gui(
         probabilities=probabilities,
         preselected=preselected,
         ncols=ncols_topo,
+        do_black_white_panel=do_black_white_panel,
         title=(
             "TOPOGRAPHY SELECTION — "
             "all ICA components with ICLabel"
@@ -7044,6 +7056,7 @@ def filter_and_plot_raw(raw,json_data,experiment_dir,sub,figsize=(10,6),subPath=
         verbose=True
     )
 
+    sync_ascii_filter_info(raw, json_data, lowpass_key="broad_band_h_freq")
     fig=raw.plot_psd(
         fmin=json_data["l_freq"],
         fmax=json_data["broad_band_h_freq"],
@@ -13109,6 +13122,7 @@ def finalize_rest_raw(
         verbose=True
     )
 
+    sync_ascii_filter_info(rest_final, json_data, lowpass_key="h_freq")
     if not np.isclose(
         input_sfreq,
         original_sfreq
@@ -13661,7 +13675,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
                     EPOCHS.copy(),
                     apply_baseline=True,
                     overview_avg_xlim=(None,None),
-                    json_data=json_data
+                    do_black_white_panel=json_data.get("do_black_white_panel", True)
                 )
 
         except ImportError:

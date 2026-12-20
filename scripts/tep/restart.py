@@ -123,6 +123,7 @@ _OUTPUT_PREFIXES = (
 _OUTPUT_KEYS = {
     "cn_final", "mneEpochArrayFinal", "gif_final_butterfly_topomap",
     "channels_interpolated_after_ica", "channel_interpolation_timing", "reference_after_ica",
+    "TEP_edf_filter_metadata",
     "detrended_checkpoint", "batch_provenance", "expected_event_samples", "expected_event_codes",
 }
 
@@ -147,6 +148,8 @@ def load_restart(pkl_path, params_path=None, *, output_parent=None):
     current.setdefault("do_features_extraction", current.get("do_standard_features", True))
     current.setdefault("do_fooof_features", False)
     current.setdefault("do_ica", True)
+    from common.eeg_filters import sync_ascii_filter_info
+    sync_ascii_filter_info(epochs, current)
     source = params.parent
     parent = source.parent if output_parent is None else Path(output_parent).expanduser().resolve() / subject
     if parent.is_relative_to(source):

@@ -146,6 +146,15 @@ class ICAWorkerThread(QThread):
 
         self.finished_signal.emit(data)
 
+    def _style_scalp(self, ax, index, title, **kwargs):
+        """Reflect the live exclusion list, also when a cached map is restored."""
+        rejected = index in self.app.ica.exclude
+        gray = rejected and self.app.parameters["do_black_white_panel"]
+        for image in ax.images:
+            image.set_cmap("Greys" if gray else self.app.parameters["cmap"])
+            image.set_alpha(0.55 if gray else 1.0)
+        ax.set_title(title, color="red" if rejected else self.app.text_color, **kwargs)
+
     def plot_overview(self, fig):
         if self.app.figure_is_empty[0]:
             components = self.app.ica.get_components()
@@ -194,13 +203,6 @@ class ICAWorkerThread(QThread):
                                      cmap=self.app.parameters['cmap'],
                                      show=False)
                 
-                color = self.app.text_color
-                if i in self.app.exclude:
-                    color = 'red'
-                ax_topo.set_title(self.app.ica_labels[i],
-                             fontsize=8,
-                             color=color)
-
                 # Create the time series axis right below the topomap using GridSpec
                 ax_time = fig.add_subplot(gs[3*row_idx+2, col_idx])
                 
@@ -219,15 +221,8 @@ class ICAWorkerThread(QThread):
 
             self.app.figure_is_empty[0] = False
 
-        else:
-            axs = fig.axes
-            for i in range(self.app.n_components):
-                color = self.app.text_color
-                if i in self.app.ica.exclude:
-                    color = 'red'
-                axs[i*2].set_title(self.app.ica_labels[i],
-                                   fontsize=8,
-                                   color=color)
+        for i in range(self.app.n_components):
+            self._style_scalp(fig.axes[i*2], i, self.app.ica_labels[i], fontsize=8)
         return
 
     def plot_component(self, fig, comp):
@@ -291,11 +286,11 @@ class ICAWorkerThread(QThread):
                                 title='',
                                 # image_interp='nearest',
                                 show=False)
-            axs[5].set_title('Topography')
 
             # Noting that the figure is not empty anymore
             self.app.figure_is_empty[comp+1] = False
         
+        self._style_scalp(fig.axes[5], comp, "Topography")
         # Show the evoked signal after applying the current component exclusions.
         if self.app.changing_component is not None or not np.any(self.app.dataset_is_updated): # Update Dataset Evoked Signal if Needed 
             self.app.clear_epochs, self.app.clear_var = self.apply_dropping()
@@ -356,7 +351,8 @@ class ICA_Application(QWidget):
                  psd_xlim = [None, None],
                  interactive_butterfly = True,
                  overview_avg_xlim = [None, None],
-                 bg_alpha=1):
+                 bg_alpha=1,
+                 do_black_white_panel=True):
         super().__init__()
         self.setWindowTitle('ICApp')
 
@@ -382,6 +378,7 @@ class ICA_Application(QWidget):
             'psd_xlim': psd_xlim,
             'interactive_butterfly': interactive_butterfly,
             'bg_alpha': bg_alpha,
+            'do_black_white_panel': do_black_white_panel,
             'overview_avg_xlim': overview_avg_xlim,
         }
 
@@ -761,7 +758,8 @@ def ICApp(ica, epochs,
           apply_baseline = True,
           psd_xlim = [None, None],
           interactive_butterfly = True,
-          overview_avg_xlim = [None, None]):
+          overview_avg_xlim = [None, None],
+          do_black_white_panel=True):
     global qt_app
 
     if qt_app is None:
@@ -773,7 +771,8 @@ def ICApp(ica, epochs,
                          apply_baseline=apply_baseline,
                          psd_xlim=psd_xlim,
                          interactive_butterfly=interactive_butterfly,
-                         overview_avg_xlim=overview_avg_xlim)
+                         overview_avg_xlim=overview_avg_xlim,
+                         do_black_white_panel=do_black_white_panel)
     ex.show()
 
     try:

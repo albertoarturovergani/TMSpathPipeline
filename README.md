@@ -151,21 +151,25 @@ from common import tmspath_utils_adj, tmspath_pcist
 
 ### Choosing a recording folder
 
-In the [TEP notebook](scripts/20261209_TEP_v1.ipynb) and [REST notebook](scripts/20261209_REST_v1.ipynb), set `open_file_gui` on the first line of the parameter cell. Run the import cell first.
+Run the import cell first. In both the [TEP notebook](scripts/20261209_TEP_v1.ipynb) and the [REST notebook](scripts/20261209_REST_v1.ipynb), `open_file_gui` defaults to `True` under **Directory and subject** in `json_data`.
 
-- `False` (default) uses the paths and subject in the parameter cell. No folder picker opens.
 - `True` opens a directory picker when the parameter cell runs. Select the folder once. The notebook checks the recording before processing. Cancelling stops setup without creating an output folder. Run the parameter cell again to choose a different participant.
+- `False` uses the paths and subject in the parameter cell. No folder picker opens.
+
+To choose a starting folder for both pickers, save its absolute path on one line in `data/folder_picker_start.txt` at the repository root. Git ignores this local file. If the folder is unavailable, the picker starts at `mainDir` or its nearest existing parent. The selection still determines the recording and output location.
 
 | Recording | Folder to select | Example |
 | --- | --- | --- |
-| TEP | Participant folder named after the participant ID. Set `hemispheric_stimulation` to `SX` or `DX` in the parameter cell. | `SUB001/` containing `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` |
+| TEP | Folder containing the matching EDF and ASCII files. The picker reads the ID from labelled TEP filenames. Set `hemispheric_stimulation` to `SX` or `DX` in the parameter cell. | `SUB001/` containing `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` |
 | REST | Participant folder or its `REST/` subfolder. Results are saved beside the recording. | `SUB001/REST/` containing `SUB001REST.asc` and `SUB001REST.EDF` |
+
+For numbered sessions, select the recording directory (for example, `SUB001/1/`). The participant ID remains `SUB001`. The picker can also open a participant's only numbered session automatically when there is no direct recording. If there are several sessions, select the required one explicitly. For a TEP recording such as `SUB001_EMISFERO_SX.EDF`, the ID comes from the filename. A conflicting participant ID or several IDs stop setup. TEP outputs go under the participant folder or, for a standalone folder, in a participant subfolder there. REST outputs stay beside the recording.
 
 Keep `sourceData` and `dataType` set to the acquisition format. If more than one recording matches, switch to manual paths and specify the desired input. The selector only changes file routing. Trial review, ICA and analysis settings are independent.
 
 ### TEP and review notebooks
 
-Open [the TEP notebook](scripts/20261209_TEP_v1.ipynb) from `scripts/`. Set `mainDir` to the directory containing the subject folders, replace `SUB001` and choose `SX` or `DX`. For example, with `mainDir="../data"` and left stimulation, place `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` in `../data/SUB001/`. Use the same recording for both files.
+Open [the TEP notebook](scripts/20261209_TEP_v1.ipynb) from `scripts/`. Choose `SX` or `DX`. If the folder picker is disabled, set `mainDir` to the directory containing the subject folders and replace `SUB001`. For example, with `mainDir="../data"` and left stimulation, place `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` in `../data/SUB001/`. Use the same recording for both files.
 
 The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by Giulio Peroni opens two PyQt5 interfaces for continuous REST data. Select the directory containing the paired ASCII and EDF files and set `subject` to the filename stem, such as `SUB001REST`. First review the time segments, then the ICA components. The two JSON files are saved in the selected directory's `output/` folder. This notebook runs independently. The pipelines do not import these decisions automatically. Check channel positions and ICLabel messages before interpreting the suggested components.
 
@@ -173,14 +177,18 @@ The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by 
 
 | Setting | Behaviour when running the notebook in order |
 | --- | --- |
-| Manual trial review | Set `trial_preview_h_freq` at the top of the TEP configuration cell. The default is `250` Hz. Use `45` Hz to attenuate fast activity in the preview. Both views span −0.8 to +0.8 s. With the same exclusions, the analysis epochs are identical. |
+| Manual trial review | Set `trial_preview_h_freq` under **Channel and trial review**. The default is `250` Hz. Use `45` Hz to attenuate fast activity in the preview. Both views span −0.8 to +0.8 s. With the same exclusions, the analysis epochs are identical. |
 | Preprocessing | Windowed detrending, 0.1 Hz high-pass and 45 Hz final low-pass. The initial epoched signal uses the MNE baseline from the start of the epoch to zero. |
-| ICA | Automatic selection is followed by the separate manual review cell. The cell sets `do_ica_manualCheck=True` immediately before ICA. |
+| ICA | Under **ICA**, `do_ica_manualCheck` defaults to `True` to open the review dashboard after automatic selection. Set it to `False` to skip manual review. |
 | Standard features | `do_features_extraction=True` exports the mean squared amplitude (µV²) and absolute integral (µV·ms) of the seed TEP over 10–300 ms by default. Direct calls to `extractFeatures` also accept the previous `do_standard_features` flag when the new key is absent. |
-| Optional measures | `do_fooof_features`, `do_pcist` and `do_tep_natural_frequency` default to `False`. Enable each required option before running its processing steps. |
+| Feature switches | Use `do_fooof_features`, `do_pcist` and `do_tep_natural_frequency` to select additional measures. `pcist_baseline_sweep` controls the extra PCIst windows. |
+
+Open `info.txt` in the TEP session folder for output names, descriptions and counts. The trigger timing plot and CSV are in `1.basic/`. In the ICA reviewer, excluded components have gray scalp maps and red labels. Restoring a component brings back its original colors. Set `do_black_white_panel=False` under **ICA** in either notebook to keep all maps in color. This setting affects the display only.
+
+For paired ASCII and EDF recordings, the processed MNE objects report the filter applied to the ASCII samples at each stage. The TEP and REST pipelines use `l_freq` (0.1 Hz by default) for the ASCII stream's nominal high-pass. The TEP JSON records the completed stages in `TEP_applied_filters`. The EDF header remains unchanged.
 | Results | `5.Extra/FE/` holds feature summaries, `6.FOOOF/` holds channel fits and `7.pkls/` holds saved signal objects. |
 
-When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. The TEP notebook retains all seven baseline windows from v1.0.5. They start at −60, −110, −160, −210, −260, −300 and −310 ms and end at −10 ms. The additional start at −300 ms preserves the 290 ms baseline alongside the 300 ms baseline. The butterfly plot displays volts and the associated scalp maps display microvolts.
+The TEP notebook runs standard PCIst by default (`do_pcist=True`, `pcist_baseline_sweep=False`). The calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. The TEP notebook retains all seven baseline windows from v1.0.5. They start at −60, −110, −160, −210, −260, −300 and −310 ms and end at −10 ms. The additional start at −300 ms preserves the 290 ms baseline alongside the 300 ms baseline. The butterfly plot displays volts and the associated scalp maps display microvolts.
 
 ### Pipeline version
 

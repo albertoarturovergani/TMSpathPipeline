@@ -47,7 +47,7 @@ def select_events(events, event_id, requested=None, default=None):
 
 def _check_alignment(raw, samples, folder, subject, code):
     """Describe the sharpest across-channel step near each marker, without realignment."""
-    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
     rate = float(raw.info["sfreq"])
     picks = mne.pick_types(raw.info, eeg=True, exclude="bads")
     if len(picks) == 0:
@@ -89,7 +89,9 @@ def _check_alignment(raw, samples, folder, subject, code):
     channel = int(np.argmax(np.median(np.ptp(data, axis=2), axis=0)))
     name = raw.ch_names[picks[channel]]
     lo, med, hi = np.percentile(data[:, channel, :], [25, 50, 75], axis=0)
-    fig, axes = plt.subplots(2, 1, figsize=(10, 6), layout="constrained")
+    # A standalone figure is never registered with the notebook or Qt backend.
+    fig = Figure(figsize=(10, 6), layout="constrained")
+    axes = fig.subplots(2, 1)
     try:
         ax, scatter = axes
         ax.set_title(f"Unfiltered EEG at {name}  |  code {code}  |  {len(indices)}/{len(samples)} events",
@@ -107,7 +109,7 @@ def _check_alignment(raw, samples, folder, subject, code):
         fig.savefig(path, dpi=145)
         out.update(plot=path.name, plot_channel=name)
     finally:
-        plt.close(fig)
+        fig.clear()
     return out
 
 
