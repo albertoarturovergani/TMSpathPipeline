@@ -168,9 +168,11 @@ The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by 
 
 When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. At the default settings the starts are −60, −110, −160, −210, −260 and −300 ms. The final step stops exactly at the requested limit. Earlier code also tested −310 ms, which can change the mean and standard deviation across windows. The butterfly plot displays volts and the associated scalp maps display microvolts.
 
-### Local version history
+### Pipeline version
 
-The pipelines read the last entry in [the shared version file](scripts/TMSpathPipeline_versions.txt) when writing new analysis metadata. The December 2026 runs used the internal labels 1.0.6 for the REST update and 1.0.7 for the combined working copy. These labels describe analysis metadata independently of Git tags. The REST commit `2986e21` still wrote the internal label 1.0.5. Use the commit and the stored settings together to identify a run.
+Release __v1.0.6__ includes the 61-feature REST profile, the TEP updates, shared modules, cross-version checks and experimental notebooks. Both pipelines read [the shared version file](scripts/TMSpathPipeline_versions.txt) when writing analysis metadata.
+
+The [archived comparison with v1.0.5](logs/checkcrossversions/2026-12-19-v1.0.5-vs-1.0.7.md) used the provisional internal label 1.0.7 before the combined release was numbered 1.0.6. Use the recorded commit and settings to identify older runs.
 
 ## Reproducibility
 
