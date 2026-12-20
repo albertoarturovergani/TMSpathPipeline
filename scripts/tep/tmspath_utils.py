@@ -1735,6 +1735,22 @@ def _trial_browser_scalings(params):
     return {"eeg": scale_uv / 1e6}
 
 
+def _show_trial_browser(view, **kwargs):
+    """Keep the MNE epoch cursor in seconds relative to the stimulus."""
+    if mne.viz.get_browser_backend() != "matplotlib" or hasattr(view, "first_time"):
+        return view.plot(block=True, **kwargs)
+
+    # In MNE 1.7.1 the Matplotlib 't' shortcut uses Raw.first_time and
+    # Line2D.get_xdata(), neither of which exists on the epoch display.
+    # Disable just this shortcut on this figure before starting the event loop.
+    import matplotlib.pyplot as plt
+    fig = view.plot(show=False, block=False, **kwargs)
+    if hasattr(fig, "_toggle_time_format"):
+        fig._toggle_time_format = lambda: None
+    plt.show(block=True)
+    return fig
+
+
 def _manual_trial_preview(raw, events, eligible, params, *, raw_is_broadband):
     """Build an independent MNE browser view without changing trial eligibility."""
     fmin = float(params["l_freq"])
@@ -1942,10 +1958,10 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
                 raw, events, temp_epochs, json_data, raw_is_broadband=raw_is_broadband
             )
             low, high = json_data["trial_preview"]["passband_hz"]
-            view.plot(
-                title=f"TEP trial review | {low:g}–{high:g} Hz | −0.8 to +0.8 s",
+            _show_trial_browser(
+                view, title=f"TEP trial review | {low:g}–{high:g} Hz | −0.8 to +0.8 s",
                 butterfly=False, n_epochs=5, n_channels=len(all_eeg_chans),
-                block=True, use_opengl=True, scalings=_trial_browser_scalings(json_data)
+                use_opengl=True, scalings=_trial_browser_scalings(json_data)
             )
             # MNE updates selection when the browser closes. Console output can
             # be translated, missing, or refer to positions in a shortened list.
@@ -8343,7 +8359,8 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
             ica = tmspath_utils_adj.ICApp(
                 ica,
                 epochs_ica.copy(),
-                do_black_white_panel=json_data.get("do_black_white_panel", True)
+                do_black_white_panel=json_data.get("do_black_white_panel", True),
+                iclabel_tags=labels,
             )
 
         except ImportError:
@@ -9864,6 +9881,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+def _plot_trial_slopes(ax, data, variable):
+    """Plot all trial slopes without trying to pack dense swarms into a channel row."""
+    sns.pointplot(data=data, estimator=np.mean, x=variable, y="chan", ax=ax, color="r", alpha=1)
+    points = data.dropna(subset=["chan", variable])
+    if points.empty:
+        return
+    # Spread dots only along the categorical axis. The local generator leaves
+    # the analysis RNG untouched and reproduces the layout on subsequent runs.
+    rows = ax.convert_yunits(points["chan"].to_numpy())
+    offset = np.random.default_rng(42).uniform(-0.26, 0.26, size=len(points))
+    ax.scatter(points[variable], rows + offset, s=6, linewidths=0, color="black",
+               alpha=0.25, zorder=1)
+
+
 def computeSlopesPlot_v3(df_slopes, sub,
                          saveNote='ALL-TRIALS', sharex=True, subPath='3.detrend',
                       zvalue=True, json_data=None, experiment_dir='.'):
@@ -9883,7 +9914,7 @@ def computeSlopesPlot_v3(df_slopes, sub,
         channel_groups = [df_time_window[df_time_window["chan"] == chan][VAR] for chan in df_time_window["chan"].unique()]
         anova_stat, anova_p = scipy.stats.f_oneway(*channel_groups)
 
-    # Plot swarm/pointplot
+    # Plot individual trial slopes and channel means.
     fig, ax = plt.subplots(1, 3, figsize=(15, 19), sharex=sharex, sharey=True)
     fig.suptitle(f'{saveNote} - Trials: {ntrial}')
 
@@ -9902,8 +9933,7 @@ def computeSlopesPlot_v3(df_slopes, sub,
             ax[idx].axvline(x=-thr, alpha=0.25, linewidth=10, c='r')
             ax[idx].axvline(x=thr, alpha=0.25, linewidth=10, c='r')
 
-        sns.swarmplot(data=data_subset, x=VAR, y='chan', ax=ax[idx], color='black', alpha=0.1)
-        sns.pointplot(data=data_subset, estimator=np.mean, x=VAR, y='chan', ax=ax[idx], color='r', alpha=1)
+        _plot_trial_slopes(ax[idx], data_subset, VAR)
         ax[idx].set_title(f"{label}", color=title_color)
         ax[idx].set_xlabel(VAR)
         ax[idx].set_ylabel('Channels')
@@ -10005,8 +10035,7 @@ def computeSlopesPlot_v2(df_slopes,
             ax[idx].axvline(x=-thr, alpha=0.25, linewidth=10, c='r')
             ax[idx].axvline(x=thr, alpha=0.25, linewidth=10, c='r')
 
-        sns.swarmplot(data=data_subset, x=VAR, y='chan', ax=ax[idx], color='black', alpha=0.1)
-        sns.pointplot(data=data_subset, estimator=np.mean, x=VAR, y='chan', ax=ax[idx], color='r', alpha=1)
+        _plot_trial_slopes(ax[idx], data_subset, VAR)
 
         ax[idx].set_title(f"{label}", color=title_color)
         ax[idx].set_xlabel(VAR)
@@ -10088,18 +10117,7 @@ def computeSlopesPlot(df_slopes,
         ax[idx].axvline(x=-json_data['detrend_slopeThr'], alpha=0.25, linewidth=10, c='r')
         ax[idx].axvline(x=json_data['detrend_slopeThr'], alpha=0.25, linewidth=10, c='r')
         
-        # Add a layer to the distribution plot.
-        sns.swarmplot(
-            data=data_subset,
-            x=VAR, y='chan', ax=ax[idx], color='black', alpha=0.1, #errorbar='se'
-        )
-
-        # Add a layer to the distribution plot.
-        sns.pointplot(
-            data=data_subset,
-            estimator=np.mean,
-            x=VAR, y='chan', ax=ax[idx], color='r', alpha=1, #errorbar='se'
-        )
+        _plot_trial_slopes(ax[idx], data_subset, VAR)
 
         ax[idx].set_title(f"{label}", color=title_color)
         ax[idx].set_xlabel(VAR)

@@ -222,7 +222,7 @@ class ICAWorkerThread(QThread):
             self.app.figure_is_empty[0] = False
 
         for i in range(self.app.n_components):
-            self._style_scalp(fig.axes[i*2], i, self.app.ica_labels[i], fontsize=8)
+            self._style_scalp(fig.axes[i*2], i, self.app.ica_labels[i], fontsize=9, pad=2)
         return
 
     def plot_component(self, fig, comp):
@@ -330,7 +330,7 @@ class ICAWorkerThread(QThread):
         # Calculate New Explained Variance
         ica.apply(epochs, verbose=False)
         epochs.apply_baseline(verbose=None) # ICA can introduce DC shifts
-        after_removal = np.sum(epochs.get_data()**2)
+        after_removal = np.sum(epochs.get_data(copy=False)**2)
 
         var = 100 * (after_removal/self.app.original_explained_variance)
 
@@ -352,7 +352,7 @@ class ICA_Application(QWidget):
                  interactive_butterfly = True,
                  overview_avg_xlim = [None, None],
                  bg_alpha=1,
-                 do_black_white_panel=True):
+                 do_black_white_panel=True, iclabel_tags=None):
         super().__init__()
         self.setWindowTitle('ICApp')
 
@@ -367,7 +367,15 @@ class ICA_Application(QWidget):
         self.exclude = np.sort(self.ica.exclude).tolist()
         self.n_components = self.ica.n_components_
         self.ica_labels = [f'ICA{i:03d}' for i in range(self.n_components)]
-        self.original_explained_variance = np.sum(epochs.get_data()**2)
+        # Tags follow the original MNE component order, even after sorting or restoring.
+        if iclabel_tags is not None:
+            if len(iclabel_tags) != self.n_components:
+                raise ValueError("Expected one ICLabel tag per ICA component.")
+            self.ica_labels = [
+                f"{name} - {tag.capitalize()}" if tag else name
+                for name, tag in zip(self.ica_labels, iclabel_tags)
+            ]
+        self.original_explained_variance = np.sum(epochs.get_data(copy=False)**2)
 
         # Return value
         self.returnValue = None
@@ -384,7 +392,7 @@ class ICA_Application(QWidget):
 
         # Get the source signals for all components
         source_epochs = self.ica.get_sources(epochs)
-        self.source_data = source_epochs.get_data()
+        self.source_data = source_epochs.get_data(copy=False)
 
         # Plot Control
         self.dataset_is_updated = [False] * (self.n_components)
@@ -484,9 +492,12 @@ class ICA_Application(QWidget):
             self.save_figure_button,
             watermark]
         
+        metrics = self.list1.fontMetrics()
+        text_width = max(metrics.horizontalAdvance(name) for name in self.ica_labels)
+        panel_width = max(150, text_width + self.list1.verticalScrollBar().sizeHint().width() + 16)
         for w in widgets:
             if isinstance(w, QWidget):
-                w.setMaximumWidth(150)
+                w.setMaximumWidth(panel_width)
                 left_layout.addWidget(w)
             else:
                 left_layout.addLayout(w)
@@ -759,7 +770,7 @@ def ICApp(ica, epochs,
           psd_xlim = [None, None],
           interactive_butterfly = True,
           overview_avg_xlim = [None, None],
-          do_black_white_panel=True):
+          do_black_white_panel=True, iclabel_tags=None):
     global qt_app
 
     if qt_app is None:
@@ -772,7 +783,8 @@ def ICApp(ica, epochs,
                          psd_xlim=psd_xlim,
                          interactive_butterfly=interactive_butterfly,
                          overview_avg_xlim=overview_avg_xlim,
-                         do_black_white_panel=do_black_white_panel)
+                         do_black_white_panel=do_black_white_panel,
+                         iclabel_tags=iclabel_tags)
     ex.show()
 
     try:
