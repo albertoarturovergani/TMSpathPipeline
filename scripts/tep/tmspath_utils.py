@@ -2566,17 +2566,18 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
     
     if not is_trials_wise:
         print("--- Mode: MEAN-WISE (Averaging epochs before detrend) ---")
-        avg_data = epochs.get_data().mean(axis=0, keepdims=True)
+        avg_data = epochs.get_data(copy=False).mean(axis=0, keepdims=True)
         epochs_to_process = epochs.copy()[:1]
         epochs_to_process._data = avg_data.copy()
     else:
         print("--- Mode: TRIALS-WISE (Processing all individual trials) ---")
         epochs_to_process = epochs.copy()
     
-    print("epochs_to_process data shape:", epochs_to_process.get_data().shape)
+    epoch_shape = epochs_to_process.get_data(copy=False).shape
+    print("epochs_to_process data shape:", epoch_shape)
     print("epochs_to_process times len:", len(epochs_to_process.times))
-    assert epochs_to_process.get_data().shape[2] == len(epochs_to_process.times), \
-        f"{epochs_to_process.get_data().shape[2]} vs {len(epochs_to_process.times)}"
+    assert epoch_shape[2] == len(epochs_to_process.times), \
+        f"{epoch_shape[2]} vs {len(epochs_to_process.times)}"
     
     # Windowed detrending enabled.
     if json_data['do_detrend']:
@@ -9379,7 +9380,7 @@ def plotTrialTepVariability(
         chanNAME
     )
 
-    channel_data=epochs.get_data()[
+    channel_data=epochs.get_data(copy=False)[
         :,
         channel_index,
         :
@@ -9457,10 +9458,12 @@ def plotTrialTepVariability(
 
 def computeTimeMasks(epochs, chan, trial, json_data, do_plot=False, offset=0.20, plot_path=None, plot_title=None):
     import numpy as np
+    from mne import BaseEpochs
     t=epochs.times
 
     n=t.size
-    data=epochs.get_data()
+    # Read only. MNE Evoked and Raw do not accept the Epochs copy argument.
+    data = epochs.get_data(copy=False) if isinstance(epochs, BaseEpochs) else epochs.get_data()
     sigAll=data[trial,chan,:] if data.ndim==3 else data[chan,:]
 
     #print("len(t) =", len(t))
@@ -9718,6 +9721,8 @@ def computeSlopes_v4(epochs, json_data, experiment_dir, sub, saveNote=f'plotTria
     normalized distance from the seed center and slopes standardized
     within each time window.
     """
+    from mne import BaseEpochs
+
     # Keep whole-montage slope diagnostics, but use only valid seeds for the ROI centre.
     seed_channels = resolve_tep_seed_channels(epochs, json_data)
     evoked = epochs
@@ -9735,23 +9740,24 @@ def computeSlopes_v4(epochs, json_data, experiment_dir, sub, saveNote=f'plotTria
     
     timeMaskLabels = ['preOffset', 'offset', 'postOffset']
     slopes = []
+    data = epochs.get_data(copy=False) if isinstance(epochs, BaseEpochs) else epochs.get_data()
 
     for chan in tqdm(epochs.ch_names):
         id_chan = np.where(np.array(epochs.ch_names) == chan)[0][0]
 
-        if len(epochs.get_data().shape) > 2:
-            for id_trial in range(epochs.get_data().shape[0]):
+        if data.ndim > 2:
+            for id_trial in range(data.shape[0]):
                 timeMask = computeTimeMasks(epochs, id_chan, id_trial, json_data, offset=json_data['detrend_maxTimeWindowOffset'])
                 for t_label, id_t, t_mask in zip(timeMaskLabels, [0, 1, 2], timeMask):
-                    y = epochs.get_data()[id_trial, id_chan, t_mask]
+                    y = data[id_trial, id_chan, t_mask]
                     slope, intercept, _, _, _ = linregress(epochs.times[t_mask], y)
                     slopes.append([t_label, id_trial, chan, intercept, slope])
 
-        elif len(epochs.get_data().shape) == 2:
+        elif data.ndim == 2:
             id_trial = 0
             timeMask = computeTimeMasks(epochs, id_chan, id_trial, json_data, offset=json_data['detrend_maxTimeWindowOffset'])
             for t_label, id_t, t_mask in zip(timeMaskLabels, [0, 1, 2], timeMask):
-                y = epochs.get_data()[id_chan, t_mask]
+                y = data[id_chan, t_mask]
                 slope, intercept, _, _, _ = linregress(epochs.times[t_mask], y)
                 slopes.append([t_label, id_trial, chan, intercept, slope])
 
@@ -10806,14 +10812,14 @@ def computeDetrend_v6(EPOCHS,
             raise ValueError("Unsupported model. Available models: 'singlerise', 'singledecay', 'doubledecay', 'biexp', 'biexpdouble', 'biexptriple', 'biexpdoublerd', 'alpha', 'powerlaw'")
    
     times = EPOCHS.times
-    data_detrended = EPOCHS.get_data().copy()
+    data_detrended = EPOCHS.get_data(copy=True)
     tabStat = []
     mse_list = []
     fitted_params_post = []
     max_order_offset_list = []
     markerChans = offsetChans
     nplot = 10
-    totplot = EPOCHS.get_data().shape[0]*len(markerChans)
+    totplot = data_detrended.shape[0]*len(markerChans)
     print(totplot)
     PROB = nplot/totplot
     print('p plot', PROB)
@@ -11240,12 +11246,13 @@ def computeDetrend_v6(EPOCHS,
     MSE = np.mean(mse_list)
     EPOCHS_DETRENDED = EPOCHS.copy()
     EPOCHS_DETRENDED._data = np.asarray(data_detrended).copy()   
-    print("INPUT data shape:", EPOCHS.get_data().shape)
+    print("INPUT data shape:", EPOCHS.get_data(copy=False).shape)
     print("INPUT times len:", len(EPOCHS.times))
-    print("DETRENDED data shape:", EPOCHS_DETRENDED.get_data().shape)
+    detrended_shape = EPOCHS_DETRENDED.get_data(copy=False).shape
+    print("DETRENDED data shape:", detrended_shape)
     print("DETRENDED times len:", len(EPOCHS_DETRENDED.times))
-    assert EPOCHS_DETRENDED.get_data().shape[2] == len(EPOCHS_DETRENDED.times), \
-        f"{EPOCHS_DETRENDED.get_data().shape[2]} vs {len(EPOCHS_DETRENDED.times)}"
+    assert detrended_shape[2] == len(EPOCHS_DETRENDED.times), \
+        f"{detrended_shape[2]} vs {len(EPOCHS_DETRENDED.times)}"
     df_tabStat = pd.DataFrame(
         tabStat,
         columns=['chan', 'epoch_idx', 'mseA', 'mseB', 'mseC', 'OPTPARS_A', 'OPTPARS_B', 'OPTPARS_C']
