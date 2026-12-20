@@ -28,7 +28,7 @@ python tools/checkcrossversions/checkcrossversions.py --config D:/audit/private.
 python tools/checkcrossversions/checkcrossversions.py --config D:/audit/private.json --mode staged --reference v1.0.5
 ```
 
-Each command runs a full comparison. Choose `working` for local files, `staged` for the Git index or `head` for the current commit. Review `confronto.html` and `risultati.json` in the new run directory. Check the recorded overrides and any changes before deciding whether to commit. A successful command can still produce a `DA RIVEDERE` report.
+Each command runs a full comparison. Choose `working` for local files, `staged` for the Git index or `head` for the current commit. Review `confronto.html` and `risultati.json` in the new run directory. Check the recorded overrides and any changes before deciding whether to commit. A successful command can still produce a `REVIEW REQUIRED` report.
 
 To check the archived files, input fingerprints and pipeline snapshot without reprocessing, replace `RUN_ID` with the directory name of the completed run and select the target mode.
 
@@ -37,3 +37,20 @@ python tools/checkcrossversions/checkcrossversions.py --config D:/audit/private.
 ```
 
 Verification uses byte-level comparisons. Changes in line endings can affect the result. Keep the configuration, hashes, reports, logs and intermediate data private. Reports include recording identifiers and local paths.
+
+## Signal comparison log
+
+Each completed run adds one row to `unitTest/README.md` in the configured repository.
+Review that local change before committing it. The tool never stages, commits or pushes.
+It records the test time, source fingerprints, checkout mode or commit, filter settings
+and exact signal matches per stage. Input hashes, EEG digests, IDs, free text,
+feature values and file paths stay in the private archive. A 12/12 match can still
+require review of metadata or feature changes.
+
+To restore a missing row from a completed archive, run the following command.
+It verifies the archive, skips a matching row and refuses a conflicting timestamp.
+Neither `--verify` nor `--note` creates another comparison.
+
+```sh
+python tools/checkcrossversions/checkcrossversions.py --config D:/audit/private.json --log-only RUN_ID
+```

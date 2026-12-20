@@ -110,7 +110,7 @@ def prepare(config, run, mode='working', reference=None, init=False):
         m['base'] = snapshot(frozen, run/'base', mode='working')
         if m['base'] != pinned['snapshot'] or commit != pinned['parent']:
             raise ValueError('Frozen source snapshot changed')
-        m['ref'] = f"Copia locale precedente ({frozen.name}) su commit"
+        m['ref'] = f"Previous local snapshot ({frozen.name}) at commit"
     else:
         m['base']=snapshot(repo,run/'base',commit)
     m['candidate']=snapshot(repo,run/'candidate',revision=m['head'] if mode=='head' else None,mode=mode)

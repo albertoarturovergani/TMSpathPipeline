@@ -6,7 +6,7 @@ matplotlib.use('Qt5Agg')
 # matplotlib.pyplot.ion()
 import glob  # File pattern matching
 import mne # library for EEG data analysis
-import numpy as np # library for manging numerical data 
+import numpy as np # Library for numerical data.
 from PyQt5.QtWidgets import QFileDialog # library for creating dialogue windows
 import plotly.graph_objs as go # library for graphic objects
 import scipy 
@@ -194,7 +194,7 @@ def replace_raw_with_synthetic_tep_ground_truth(
 
     if events is None or len(events)==0:
         raise ValueError(
-            "Per creare il ground truth TEP servono eventi TMS validi."
+            "Valid TMS events are required to generate synthetic TEP data."
         )
 
     frequency_hz=float(
@@ -271,11 +271,11 @@ def replace_raw_with_synthetic_tep_ground_truth(
     )
 
     if frequency_hz<=0:
-        raise ValueError("synthetic_tep_frequency_hz deve essere > 0.")
+        raise ValueError("synthetic_tep_frequency_hz must be > 0.")
     if onset_sec<0:
-        raise ValueError("synthetic_tep_onset_sec deve essere >= 0.")
+        raise ValueError("synthetic_tep_onset_sec must be >= 0.")
     if tau_sec<=0:
-        raise ValueError("synthetic_tep_tau_sec deve essere > 0.")
+        raise ValueError("synthetic_tep_tau_sec must be > 0.")
 
     rng=np.random.default_rng(seed)
     sfreq=float(raw_out.info["sfreq"])
@@ -289,7 +289,7 @@ def replace_raw_with_synthetic_tep_ground_truth(
     )
 
     if len(eeg_picks)==0:
-        raise ValueError("Nessun canale EEG disponibile nel Raw.")
+        raise ValueError("No EEG channels are available in the raw recording.")
 
     eeg_names=[
         raw_out.ch_names[index]
@@ -577,82 +577,60 @@ def replace_raw_with_synthetic_tep_ground_truth(
     return raw_out,json_data
 
 
-def setup_tep_analysis(json_data):
-    from pathlib import Path
+def resolve_tep_seed_channels(epochs, json_data):
+    """Use only the requested, recorded, non-rejected EEG seeds for the TEP ROI.
 
-    subject=str(
-        json_data["subject"]
-    ).strip().upper()
+    MNE clears bad flags after interpolation. Keep the original rejection in the
+    analysis parameters so later summaries and feature extraction use the same ROI.
+    """
+    requested = list(dict.fromkeys(json_data.get("seedChans_requested",
+                                                json_data.get("seedChans", []))))
+    available = set(epochs.ch_names)
+    if hasattr(epochs, "get_channel_types"):
+        available = {name for name, kind in zip(epochs.ch_names, epochs.get_channel_types())
+                     if kind == "eeg"}
 
-    hemisphere=str(
-        json_data["emispheric_stimulation"]
-    ).strip().upper()
+    bad = set(getattr(epochs, "info", {}).get("bads", []))
+    for key in ("bad_channels", "channels_interpolated_after_ica", "seedChans_bad"):
+        bad.update(json_data.get(key) or [])
+    rejected = [name for name in requested if name in bad]
+    missing = [name for name in requested if name not in available and name not in bad]
+    active = [name for name in requested if name in available and name not in bad]
 
-    seed_map={
-        "SX":["AF3","F3","Fz","FC1"],
-        "DX":["Fz","AF4","F4","FC2"]
-    }
-
-    if hemisphere not in seed_map:
+    changed = (json_data.get("seedChans_bad") != rejected or
+               json_data.get("seedChans_missing") != missing)
+    json_data.update(seedChans_requested=requested, seedChans_missing=missing,
+                     seedChans_bad=rejected, seedChans=active)
+    if not active:
         raise ValueError(
-            "emispheric_stimulation deve essere 'SX' oppure 'DX'"
+            f"No valid EEG channels in the TEP ROI. Requested {requested}, "
+            f"missing {missing}, excluded {rejected}. Check the montage, stimulation side and bad_channels."
         )
+    if changed and (missing or rejected):
+        print(f"⚠️ Reduced TEP ROI. Missing {missing}, excluded {rejected}, used {active}.")
+    return active
 
-    json_data["subject"]=subject
-    json_data["subject_id"]=subject
-    json_data["emispheric_stimulation"]=hemisphere
-    json_data["seedChans"]=seed_map[hemisphere]
 
-    main_dir=Path(
-        json_data["mainDir"]
-    ).expanduser().resolve()
+def setup_tep_analysis(json_data):
+    """Resolve the recording and side before creating any output."""
+    from tep.session_setup import resolve_tep_session
 
-    subject_dir=main_dir/subject
-
-    fileName=str(
-        subject_dir
-        /f"{subject}EMISFERO{hemisphere}"
-    )
-
-    json_data.pop(
-        "experiment_dir",
-        None
-    )
-
-    json_data,experiment_dir,sub=directorySetup(
-        json_data
-    )
-
-    experiment_dir=Path(
-        experiment_dir
-    ).expanduser().resolve()
-
-    json_data["analysis_id"]=experiment_dir.name
-    json_data["input_file_stem"]=fileName
-    json_data["output_directory"]=str(
-        experiment_dir
-    )
-
-    savePath=str(
-        subject_dir
-    )
-
-    print("Subject:",sub)
-    print("Hemisphere:",hemisphere)
-    print("Seed channels:",json_data["seedChans"])
-    print("Subject directory:",subject_dir)
-    print("Subject directory exists:",subject_dir.exists())
-    print("Input stem:",fileName)
-    print("Output directory:",experiment_dir)
-    print("Analysis ID:",json_data["analysis_id"])
-
-    return (
-        json_data,
-        experiment_dir,
-        sub,
-        fileName,
-        savePath
-    )
+    session = resolve_tep_session(json_data)
+    subject = session["subject"]
+    file_name = session["input_file_stem"]
+    print("Subject:", subject, "| Side:", session["hemispheric_stimulation"])
+    print("Requested seeds:", session["seedChans_requested"])
+    print("Source:", session["sourceData"], session["dataType"])
+    print("Input:", session["input_file"])
+    if session.get("ascii_file"):
+        print("ASCII:", session["ascii_file"])
+    print("Output:", session.get("experiment_dir") or session["mainDir"])
+    # Preserve the caller's reference, including callers using the legacy spelling.
+    json_data.clear()
+    json_data.update(session)
+    json_data, directory, sub = directorySetup(json_data)
+    experiment = Path(directory)
+    return json_data, experiment, sub, file_name, str(experiment.parent)
 
 
 def make_json_serializable(value):
@@ -727,47 +705,9 @@ def directorySetup(json_data):
     pipeline_info=load_pipeline_version()
     json_data.update(pipeline_info)
 
-    hemisphere=str(
-        json_data.get(
-            "emispheric_stimulation",
-            json_data.get(
-                "hemisphere",
-                json_data.get(
-                    "stimulation_side",
-                    ""
-                )
-            )
-        )
-    ).strip().upper()
-
-    hemisphere=(
-        hemisphere
-        .replace(" ","")
-        .replace("_","")
-    )
-
-    aliases={
-        "DX":"DX",
-        "RIGHT":"DX",
-        "R":"DX",
-        "DESTRA":"DX",
-        "SX":"SX",
-        "LEFT":"SX",
-        "L":"SX",
-        "SINISTRA":"SX"
-    }
-
-    hemisphere=aliases.get(
-        hemisphere,
-        hemisphere
-    )
-
-    if hemisphere not in ["DX","SX"]:
-        raise ValueError(
-            "Impostare "
-            "json_data['emispheric_stimulation'] "
-            "a 'DX' oppure 'SX'."
-        )
+    from tep.session_setup import normalize_tep_side
+    hemisphere = normalize_tep_side(json_data)
+    json_data["hemispheric_stimulation"] = hemisphere
 
     timestamp=datetime.now().strftime(
         "%Y%m%d%H%M%S"
@@ -796,11 +736,17 @@ def directorySetup(json_data):
             json_data["mainDir"]
         ).expanduser().resolve()
 
-        experiment_path=(
-            main_dir
-            /sub
-            /f"{timestamp}_{recording_name}"
-        )
+        # Reserve a distinct directory even when two runs start in the same second.
+        prefix = main_dir / sub / f"{timestamp}_{recording_name}"
+        experiment_path = prefix
+        attempt = 0
+        while True:
+            try:
+                experiment_path.mkdir(parents=True, exist_ok=False)
+                break
+            except FileExistsError:
+                attempt += 1
+                experiment_path = prefix.with_name(f"{prefix.name}_{attempt:02d}")
 
         print(
             "📁 Generated TEP experiment_dir:",
@@ -871,6 +817,8 @@ def directorySetup(json_data):
         experiment_path
     )
 
+    json_data["analysis_id"] = experiment_path.name
+    json_data["output_directory"] = str(experiment_path)
     json_data["tep_directory_structure"]=list(
         subdirs
     )
@@ -976,7 +924,7 @@ def load_pipeline_version(version_file=None):
 
     if not version_file.exists():
         raise FileNotFoundError(
-            f"File versioni non trovato: {version_file}"
+            f"Version file not found: {version_file}"
         )
 
     lines=[
@@ -989,7 +937,7 @@ def load_pipeline_version(version_file=None):
 
     if not lines:
         raise ValueError(
-            f"Il file versioni è vuoto: {version_file}"
+            f"The version file is empty: {version_file}"
         )
 
     fields=[
@@ -999,8 +947,8 @@ def load_pipeline_version(version_file=None):
 
     if len(fields)!=3:
         raise ValueError(
-            "L'ultima riga deve avere il formato "
-            "YYYY-MM-DD|nome_pipeline|versione"
+            "The last line must use this format "
+            "YYYY-MM-DD|pipeline_name|version"
         )
 
     release_date,pipeline_name,pipeline_version=fields
@@ -1018,18 +966,19 @@ def load_pipeline_version(version_file=None):
 
 
 def loadEDF(json_data, fileName):
-    raw = mne.io.read_raw(fileName+'.EDF', preload=True)
+    edf = json_data.get("input_file") or str(fileName) + ".EDF"
+    raw = mne.io.read_raw(str(edf), preload=True)
     channel_types = raw.get_channel_types()
     raw.rename_channels({'EEG FPz': 'EEG Fpz'})
         
     if 'EMG' in raw.ch_names:
-        print("Il canale 'EMG' è presente e verrà escluso.")
+        print("The EMG channel will be excluded.")
         raw.set_channel_types({'EMG': 'emg'})
         
         raw = raw.drop_channels('EMG')
         #print(raw.ch_names)
     else:
-        print("Il canale 'EMG' non è presente.")
+        print("No EMG channel found.")
     
     rename_dict = {ch: ch.replace('EEG ', '') for ch in raw.ch_names}
     raw.rename_channels(rename_dict)
@@ -1038,11 +987,54 @@ def loadEDF(json_data, fileName):
     return raw
 
 
+def _ascii_data_in_volts(frame, params):
+    """Use the declared EEG unit, not signal magnitude. EDF supplies metadata only."""
+    import re
+    import warnings
+
+    header = frame.attrs.get("amplitude_header", "").replace("µ", "u").replace("μ", "u")
+    declared = re.findall(r"(?<!\w)(uV|mV|V)(?!\w)", header)
+    override = str(params.get("ascii_eeg_unit") or "").strip().replace("µ", "u").replace("μ", "u")
+    factors = {"uV": 1e-6, "mV": 1e-3, "V": 1.0}
+    if len(set(declared)) > 1 or (declared and override and override != declared[0]):
+        raise ValueError("Conflicting EEG units in ASCII header or ascii_eeg_unit")
+    if declared:
+        unit, origin = declared[0], "header"
+    elif override:
+        unit, origin = override, "configuration"
+    elif re.search(r"\[[^]]+\]|\b\w+V\b", header):
+        raise ValueError("Unsupported ASCII EEG unit. Check the header and set ascii_eeg_unit.")
+    else:
+        # Files without a unit retain their previous site-specific interpretation.
+        unit = "uV" if params.get("sourceData") == "MAYER" else "V"
+        origin = "legacy_default"
+        warnings.warn(f"Missing ASCII EEG unit. Assuming {unit}. Verify or set ascii_eeg_unit.",
+                      RuntimeWarning, stacklevel=2)
+    if unit not in factors:
+        raise ValueError("ascii_eeg_unit must be V, mV or uV")
+    params.setdefault("TEP_amplitude_units", {}).update(
+        ascii_unit=unit, ascii_unit_source=origin, ascii_to_volts=factors[unit])
+    data = frame.values.T * factors[unit]
+    # Time and marker columns do not represent voltages.
+    for name in ("MK", "TM"):
+        if name in frame:
+            data[frame.columns.get_loc(name)] = frame[name].values
+    return data
+
+
 def loadASCII(json_data, fileName):
     
-    with open(fileName+'.asc', 'r') as f:
-        lines = f.readlines()
-    metaData=lines[0:11]
+    # The unit header may use the micro sign in either UTF-8 or Windows-1252.
+    ascii_path = json_data.get("ascii_file") or str(fileName) + ".asc"
+    with open(ascii_path, "rb") as f:
+        header = b"".join(f.readline() for _ in range(11))
+    try:
+        header.decode("utf-8-sig")
+        encoding = "utf-8-sig"
+    except UnicodeDecodeError:
+        encoding = "cp1252"
+    with open(ascii_path, 'r', encoding=encoding) as f:
+        metaData = [next(f) for _ in range(11)]
     
     header1, Patient_data, Trace_date, Start_seconds, Finish_seconds, SamplingRate_hz, potential_uV, _, channel_TR, channel_names, _ = metaData
     
@@ -1072,10 +1064,8 @@ def loadASCII(json_data, fileName):
     channel_names = [name.replace('-RF', '') for name in channel_names]
     print(channel_names)
     
-    with open(fileName+'_onlyData.asc', 'w') as f:
-        f.writelines(lines[11::])
-    
-    df = pd.read_csv(fileName+'_onlyData.asc', 
+    # Read in place, including read-only acquisition folders.
+    df = pd.read_csv(ascii_path, encoding=encoding, skiprows=11,
                      sep='\t', 
                      decimal=',', 
                      names=channel_names, 
@@ -1084,33 +1074,35 @@ def loadASCII(json_data, fileName):
                      #skiprows='None', 
                      dtype=np.float64)
     
+    df.attrs["amplitude_header"] = potential_uV.strip()
+
     # check sampling rate
     for i in ['MK', 'EMG', 'TM']:
-        if i in df.columns: print(f"Il canale {i} è presente nel DataFrame.")
-        else: print(f"Il canale {i} non è presente nel DataFrame.")
+        if i in df.columns: print(f"Channel {i} is present in the DataFrame.")
+        else: print(f"Channel {i} is missing from the DataFrame.")
 
     lenChannel = len(df[df.columns[0]].values)
     time = float(Finish_seconds[11:14])
-    print(f'Esperimento ha durata time={time} con sr={lenChannel/time} e samples={lenChannel}')
+    print(f'Recording duration={time} s, sampling rate={lenChannel/time} Hz, samples={lenChannel}')
 
     
 
     return df
 
 def computeDetrendSteps(epochs, json_data, experiment_dir, sub, computeFOOOF=True):
-    print(f"\n🔍 [{sub}] Step 1: Verifica della necessità di detrending...")
+    print(f"\n🔍 [{sub}] Step 1: Checking whether detrending is needed...")
     json_data = check_detrend_need(epochs, json_data, experiment_dir, sub)
 
-    print(f"🧼 [{sub}] Step 2: Esecuzione del pipeline di detrending sui canali selezionati...")
+    print(f"🧼 [{sub}] Step 2: Detrending the selected channels...")
     detrendedEpochs, json_data = run_detrend_pipeline(epochs, json_data, sub, experiment_dir)
 
-    print(f"✅ [{sub}] Detrending completato.\n")
+    print(f"✅ [{sub}] Detrending complete.\n")
     print(f"\n🔍 [{sub}] Step 3: Compute FOOOF")
 
     if computeFOOOF:
         df = extract_psd_features(detrendedEpochs, 'postDetrend', experiment_dir, json_data)
 
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as json_file:
             json.dump(json_data, json_file, indent=4, sort_keys=True)
         
@@ -1124,7 +1116,7 @@ def add_exp_artifact(epochs, json_data, experiment_dir, sub, tau_rise=0.005, tau
     zero_idx = np.where(times >= 0)[0][0]
     t_post = times[zero_idx:] - times[zero_idx]
 
-    # Artefatto esponenziale charge/discharge
+    # Exponential charging and discharging artifact.
     artifact = gain * (1 - np.exp(-t_post / tau_rise)) * np.exp(-t_post / tau_decay)
 
     chan_idxs = np.arange(data.shape[1]) if chans is None else [
@@ -1136,7 +1128,7 @@ def add_exp_artifact(epochs, json_data, experiment_dir, sub, tau_rise=0.005, tau
             trial[ch, zero_idx:] += artifact
 
     epochs_artifacted = epochs.copy()
-    epochs_artifacted._data = data  # attenzione: modifica diretta
+    epochs_artifacted._data = data  # This modifies the data in place.
 
     # Save filtered raw and ICA model
     pkl_raw_path = Path(experiment_dir) / "7.pkls" / f"{sub}_epochs_artifacted.pkl"
@@ -1152,7 +1144,7 @@ def computeBasicSteps(raw, events, json_data, experiment_dir, sub,
                      ):
 
     if json_data['do_pulseArtifactRej']:
-        print(f"🔧 [{sub}] Step 1: Rimozione artefatto TMS + PSD")
+        print(f"🔧 [{sub}] Step 1: Removing TMS pulse artifacts and computing PSD")
         raw = remove_tms_artifact_and_plot_psd(
             raw=raw,
             events=events,
@@ -1165,7 +1157,7 @@ def computeBasicSteps(raw, events, json_data, experiment_dir, sub,
         )
 
     if json_data['do_filter_and_plot_raw']:
-        print(f"🔧 [{sub}] Step 2: Filtro broad-band e notch")
+        print(f"🔧 [{sub}] Step 2: Applying broadband and notch filters")
         raw = filter_and_plot_raw(
             raw=raw,
             json_data=json_data,
@@ -1175,30 +1167,31 @@ def computeBasicSteps(raw, events, json_data, experiment_dir, sub,
         )
 
     if json_data['do_clean_trials_channels']:
-        print(f"🔧 [{sub}] Step 3: Pulizia epoche e canali artefattati")
+        print(f"🔧 [{sub}] Step 3: Reviewing epochs and channels for artifacts")
         temp_epochs, json_data = clean_trials_channels(
             raw=raw,
             events=events,
             json_data=json_data,
             experiment_dir=experiment_dir,
-            sub=sub
+            sub=sub,
+            raw_is_broadband=bool(json_data["do_filter_and_plot_raw"])
         )
 
     if json_data['do_prepare_epochs']:
-        print(f"🔧 [{sub}] Step 4: Creazione oggetto Epochs finale")
+        print(f"🔧 [{sub}] Step 4: Creating the final epochs")
         epochs, json_data = prepare_epochs(raw, events, temp_epochs, json_data, experiment_dir, sub)
 
     else:
         epochs = raw
         temp_epochs = raw
-    print(f"✅ [{sub}] Completato. Informazioni finali su Epochs:")
+    print(f"✅ [{sub}] Final epoch information")
     print(epochs.info)
 
     if computeFOOOF:
         print(f"🔧 [{sub}] Step 5: FOOOF computation")
         df = extract_psd_features(epochs, 'preDetrend', experiment_dir, json_data)
     
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as json_file:
             json.dump(json_data, json_file, indent=4, sort_keys=True)
         
@@ -1247,24 +1240,24 @@ def add_intertrial_statistics(events, sfreq, json_data):
         json_data["intertrial_times_s"]=[]
 
     print("\n⏱️ Inter-trial statistics")
-    print(f"   Numero trial: {json_data['intertrial_n_trials']}")
-    print(f"   Numero intervalli: {json_data['intertrial_n_intervals']}")
+    print(f"   Trial count: {json_data['intertrial_n_trials']}")
+    print(f"   Interval count: {json_data['intertrial_n_intervals']}")
 
     if intertrial_times_s.size:
         print(
-            f"   Inter-trial medio: "
+            f"   Mean inter-trial interval: "
             f"{json_data['intertrial_mean_s']:.3f} s"
         )
         print(
-            f"   Inter-trial minimo: "
+            f"   Minimum inter-trial interval: "
             f"{json_data['intertrial_min_s']:.3f} s"
         )
         print(
-            f"   Inter-trial massimo: "
+            f"   Maximum inter-trial interval: "
             f"{json_data['intertrial_max_s']:.3f} s"
         )
         print(
-            f"   Inter-trial mediano: "
+            f"   Median inter-trial interval: "
             f"{json_data['intertrial_median_s']:.3f} s"
         )
         print(
@@ -1272,7 +1265,7 @@ def add_intertrial_statistics(events, sfreq, json_data):
             f"{json_data['intertrial_std_s']:.3f} s"
         )
     else:
-        print("   Nessun intervallo disponibile.")
+        print("   No inter-trial intervals are available.")
 
     return json_data
 
@@ -1284,12 +1277,16 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
     import matplotlib.pyplot as plt
     from pathlib import Path
     import mne
-    from tep.tmspath_utils import loadASCII, loadEDF  # definizioni esterne
+    from tep.triggers import inspect_triggers
 
-    json_data, experiment_dir, sub = directorySetup(json_data)
+    if not json_data.get("experiment_dir"):
+        json_data, experiment_dir, sub = directorySetup(json_data)
+    elif (Path(experiment_dir).resolve() != Path(json_data["experiment_dir"]).resolve()
+          or sub != json_data["subject"]):
+        raise ValueError("TEP session and output directory disagree. Run setup again.")
 
     if 'sourceData' not in json_data:
-        raise KeyError("⚠️ 'sourceData' non è definito in json_data.")
+        raise KeyError("⚠️ Missing 'sourceData' in json_data.")
 
     source = json_data['sourceData']
     dataType = json_data['dataType']
@@ -1311,15 +1308,15 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
         json_data["intertrial_times_s"]=intertrial_times_s.tolist()
 
         print("\n⏱️ Inter-trial statistics")
-        print(f"   Numero trial: {json_data['intertrial_n_trials']}")
-        print(f"   Numero intervalli: {json_data['intertrial_n_intervals']}")
+        print(f"   Trial count: {json_data['intertrial_n_trials']}")
+        print(f"   Interval count: {json_data['intertrial_n_intervals']}")
 
         if intertrial_times_s.size:
-            print(f"   Inter-trial medio: {json_data['intertrial_mean_s']:.3f} s")
-            print(f"   Inter-trial minimo: {json_data['intertrial_min_s']:.3f} s")
-            print(f"   Inter-trial massimo: {json_data['intertrial_max_s']:.3f} s")
+            print(f"   Mean inter-trial interval: {json_data['intertrial_mean_s']:.3f} s")
+            print(f"   Minimum inter-trial interval: {json_data['intertrial_min_s']:.3f} s")
+            print(f"   Maximum inter-trial interval: {json_data['intertrial_max_s']:.3f} s")
         else:
-            print("   Inter-trial non disponibile: meno di 2 eventi.")
+            print("   Inter-trial intervals require at least two events.")
 
         with open(
             Path(experiment_dir)/f"{sub}_pars.json",
@@ -1333,24 +1330,31 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
                 sort_keys=True
             )
 
+    # MNE readers already express EEG in SI units. Only ASCII replaces the samples.
+    json_data["TEP_amplitude_units"] = {"storage": "V", "display": "uV"}
+
     def save_layout_and_metadata(raw, note):
-        # Salva layout
+        from mne.io.constants import FIFF
+        if any(raw.info["chs"][i]["unit"] != FIFF.FIFF_UNIT_V
+               for i in mne.pick_types(raw.info, eeg=True, exclude=[])):
+            raise ValueError("EEG channels must be stored in volts before TEP analysis")
+        # Save the sensor layout.
         fig = raw.plot_sensors(show_names=True)
         layout_path = Path(experiment_dir) / '1.basic' / f'{sub}_{note}_scalplayout.png'
         fig.savefig(layout_path)
         plt.close(fig)
-        # Salva parametri
-        with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as txt_file:
-            for key, value in sorted(json_data.items()):
-                txt_file.write(f'{key}: {value}\n')   
+        with open(Path(experiment_dir) / f'{sub}_pars.json', 'w', encoding='utf-8') as file:
+            json.dump(make_json_serializable(json_data), file, indent=4, sort_keys=True)
 
-    # === CASO SIMS ===
+    # SIMS acquisition
     if source == 'SIMS':
         json_data['pulse_artifact_rej_timewindow_min'] = -0.002  # not used in sims
         json_data['pulse_artifact_rej_timewindow_max'] = 0.008  # not used in sims
         #json_data['detrend_minTimeWindowOffset'] = json_data['pulse_artifact_rej_timewindow_max'] # not used in sims
 
-        fileName = f"{json_data['mainDir']}\\{json_data['subject']}.fif"
+        fileName = json_data.get("input_file") or str(
+            Path(json_data["mainDir"]) / (json_data["subject"] + ".fif")
+        )
         epochs = mne.read_epochs(fileName, preload=True)
         basicPlots(epochs, json_data, experiment_dir, sub, key='epochsOK', subPath='1.basic')
         with open(Path(experiment_dir) / '7.pkls' / f'{sub}_epochsOK.pkl', 'wb') as f:
@@ -1364,50 +1368,13 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
         save_layout_and_metadata(raw, 'no_events')
         return raw, events, json_data
 
-    """
-    # === CASO MAYER ===
-    if source == 'MAYER':
-        # json_data['pulse_artifact_rej_timewindow_min'] = -0.002
-        # json_data['pulse_artifact_rej_timewindow_max'] = 0.008
-        # json_data['detrend_minTimeWindowOffset'] = json_data['pulse_artifact_rej_timewindow_max']
-        if dataType == 'ASCII':
-            df = loadASCII(fileName, fileName)
-            data = df.values.T * 1e-6
-            ASCII_events = np.where(df['MK'] == df['MK'].unique()[1])[0]
-            raw = loadEDF(json_data, fileName)
-            do_runame=False
-            if do_runame:
-                rename_dict = {'T3': 'FT7', 'T4': 'FT8', 'T5': 'TP7', 'T6': 'TP8'}
-                raw.rename_channels(rename_dict)
-            raw.set_montage('easycap-M1', verbose=True)
-            raw._data = data[:len(raw.ch_names)]
-            json_data['ch_names'] = raw.ch_names
-            events, event_id = mne.events_from_annotations(raw, verbose=False)
-            TMScode = np.unique(events[:, 2])[0]
-            events = events[events[:, 2] == TMScode]
-
-            if bool(json_data.get("use_synthetic_tep_ground_truth",False)):
-                raw,json_data=replace_raw_with_synthetic_tep_ground_truth(
-                    raw=raw,
-                    events=events,
-                    json_data=json_data
-                )
-            else:
-                json_data["data_replaced_with_synthetic_tep"]=False
-
-            saveNote = 'EDF_events'
-            json_data['TEP_ID_events'] = saveNote
-            json_data['sfreq'] = raw.info['sfreq']
-            save_layout_and_metadata(raw, saveNote)
-            return raw, events, json_data
-    """
-    # === CASO MAYER === NEW (30/06/2026) (AS THE OLD!)
+    # MAYER acquisition (30 June 2026).
     if source == 'MAYER':
 
         if dataType == 'ASCII':
-            df = loadASCII(fileName, fileName)
-            data = df.values.T * 1e-6
-            ASCII_events = np.where(df['MK'] == df['MK'].unique()[1])[0] if json_data['eeg_type'] != 'rest' else None
+            df = loadASCII(json_data, fileName)
+            data = _ascii_data_in_volts(df, json_data)
+            marker = df["MK"].to_numpy() if "MK" in df else None
             raw = loadEDF(json_data, fileName)
             rename_case = {
                 'FPz': 'Fpz',
@@ -1449,7 +1416,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
                 z =  float(row["Z"]) * scale
                 if ch in ["TP9", "TP10"]:
                     r = np.sqrt(x**2 + y**2)
-                    max_radius_tp = 0.086-0.050*0.50   # prova 0.088, 0.086, 0.084
+                    max_radius_tp = 0.086-0.050*0.50   # Alternative radii to test include 0.088, 0.086 and 0.084.
                     if r > max_radius_tp:
                         shrink = max_radius_tp / r
                         x *= shrink
@@ -1465,21 +1432,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
         
             raw._data = data[:len(raw.ch_names)]
             json_data['ch_names'] = raw.ch_names
-            events, event_id = mne.events_from_annotations(raw, verbose=False)
-
-            if len(events)==0:
-                raise ValueError(
-                    "Nessun evento trovato nelle annotazioni EDF."
-                )
-
-            TMScode = np.unique(events[:, 2])[0]
-            events = events[events[:, 2] == TMScode]
-
-            if len(events)==0:
-                raise ValueError(
-                    f"Nessun evento trovato per TMScode={TMScode}."
-                )
-
+            events = inspect_triggers(raw, json_data, experiment_dir, sub, marker=marker)
             add_intertrial_statistics(events, raw.info['sfreq'])
 
             if bool(
@@ -1504,7 +1457,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
                     False
                 ):
                     raise RuntimeError(
-                        "La sostituzione sintetica TEP non è stata applicata."
+                        "Synthetic TEP replacement was not applied."
                     )
             else:
                 json_data[
@@ -1517,13 +1470,13 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
             save_layout_and_metadata(raw, saveNote)
         return raw, events, json_data
 
-    # === CASO CHALFONT ===
+    # CHALFONT acquisition
     if 'Chalfont' in source:
         json_data['pulse_artifact_rej_timewindow_min'] = -0.002 * 1.5
         json_data['pulse_artifact_rej_timewindow_max'] = 0.008 * 1.5
         #json_data['detrend_minTimeWindowOffset'] = json_data['pulse_artifact_rej_timewindow_max']
         if dataType == 'VHDR':
-            raw = mne.io.read_raw_brainvision(f'{fileName}.vhdr', eog=['VEOG', 'HEOG'], preload=True)
+            raw = mne.io.read_raw_brainvision(json_data.get("input_file") or f'{fileName}.vhdr', eog=['VEOG', 'HEOG'], preload=True)
             try:
                 raw.set_montage('easycap-M1', verbose=True)
             except ValueError as e:
@@ -1532,9 +1485,7 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
                     raw.set_montage('easycap-M1', on_missing='ignore', verbose=True)
                 else:
                     raise
-            events, event_id = mne.events_from_annotations(raw, verbose=False)
-            TMScode = 1015
-            events = events[events[:, 2] == TMScode]
+            events = inspect_triggers(raw, json_data, experiment_dir, sub, default=1015)
             add_intertrial_statistics(events, raw.info['sfreq'])
             saveNote = 'NGH_events'
             json_data['TEP_ID_events'] = saveNote
@@ -1542,22 +1493,20 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
             save_layout_and_metadata(raw, saveNote)
             return raw, events, json_data
 
-    # === CASO UNIMI ===
+    # UNIMI acquisition
     if 'UNIMI' in source:
         #json_data['pulse_artifact_rej_timewindow_min'] = -0.002
         #json_data['pulse_artifact_rej_timewindow_max'] = 0.008
         #json_data['detrend_minTimeWindowOffset'] = json_data['pulse_artifact_rej_timewindow_max']
         if dataType == 'VHDR':
-            raw = mne.io.read_raw_brainvision(f'{fileName}.vhdr', eog=['VEOG', 'HEOG'], preload=True)
+            raw = mne.io.read_raw_brainvision(json_data.get("input_file") or f'{fileName}.vhdr', eog=['VEOG', 'HEOG'], preload=True)
             raw.set_montage('easycap-M1', verbose=True)
-            events, event_id = mne.events_from_annotations(raw, verbose=False)
-            TMScode = 1128
-            events = events[events[:, 2] == TMScode]
+            shift_samples = 0
             saveNote = 'MI_events'
             if Path(fileName).stem == 'prova_Betta_0002':
                 shift_sec = - ((0.0001 * 4) + 0.002)
                 shift_samples = int(shift_sec * raw.info['sfreq'])
-                events[:, 0] += shift_samples
+            events = inspect_triggers(raw, json_data, experiment_dir, sub, default=1128, shift_samples=shift_samples)
             add_intertrial_statistics(events, raw.info['sfreq'])
             json_data['TEP_ID_events'] = saveNote
             json_data['sfreq'] = raw.info['sfreq']
@@ -1565,18 +1514,16 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
             return raw, events, json_data
             
         if dataType == 'ASCII':
-            df = loadASCII(fileName, fileName)
-            data = df.values.T 
-            ASCII_events = np.where(df['MK'] == df['MK'].unique()[1])[0]
+            df = loadASCII(json_data, fileName)
+            data = _ascii_data_in_volts(df, json_data)
+            marker = df["MK"].to_numpy() if "MK" in df else None
             raw = loadEDF(json_data, fileName)
             rename_dict = {'T3': 'FT7', 'T4': 'FT8', 'T5': 'TP7', 'T6': 'TP8'}
             raw.rename_channels(rename_dict)
             raw.set_montage('easycap-M1', verbose=True)
             raw._data = data[:len(raw.ch_names)]
             json_data['ch_names'] = raw.ch_names
-            events, event_id = mne.events_from_annotations(raw, verbose=False)
-            TMScode = np.unique(events[:, 2])[0]
-            events = events[events[:, 2] == TMScode]
+            events = inspect_triggers(raw, json_data, experiment_dir, sub, marker=marker)
             add_intertrial_statistics(events, raw.info['sfreq'])
             saveNote = 'EDF_events'
             json_data['TEP_ID_events'] = saveNote
@@ -1585,13 +1532,13 @@ def load_and_prepare_raw_data(fileName, json_data, experiment_dir, sub):
             save_layout_and_metadata(raw, saveNote)
             return raw, events, json_data
 
-    raise ValueError(f"⚠️ Origine dati '{source}' non riconosciuta o mal configurata.")
+    raise ValueError(f"⚠️ Unknown or misconfigured data source '{source}'.")
 
 def run_ica_continuum_pipeline(raw, events, json_data, experiment_dir, sub):
     from pathlib import Path
     import pickle
 
-    # Set soglia dinamica
+    # Set a dynamic threshold.
     do_run = json_data.get('do_ica_continuum', False)
     json_data['ica_continuum_tr'] = 30 if do_run else 10000
     ica_threshold_uv = json_data['ica_continuum_tr']
@@ -1635,7 +1582,7 @@ def run_ica_continuum_pipeline(raw, events, json_data, experiment_dir, sub):
             key=f'epochs_continumm_tr{ica_threshold_uv}',
             subPath='1.basic'
         )
-        print("✅ ICA on continuum complete.")
+        print("✅ ICA on continuous data complete.")
         return raw_ica, ica_model
 
     else:
@@ -1697,7 +1644,7 @@ def remove_tms_artifact_and_plot_psd(raw, events, json_data, experiment_dir, sub
         raw.plot(n_channels=raw.info['nchan'], scalings={'eeg': 50e-6})
 
     if ica_continuum:
-        print('do ica continuum')
+        print('Running ICA on continuous data')
         raw, ica_model = run_ica_continuum_pipeline(
                                                 raw=raw,
                                                 events=events,
@@ -1752,7 +1699,60 @@ def filter_and_plot_raw(raw, json_data, experiment_dir, sub, figsize=(10, 6), su
     print(f"[INFO] Raw filtered and saved → {raw_pkl_path}")
     return raw
 
-def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans=None):
+def _trial_browser_scalings(params):
+    """MNE's epoch browser expects a voltage range, unlike Evoked.plot multipliers."""
+    scale_uv = float(params.get("trial_browser_scale_uV", 50.0))
+    if not np.isfinite(scale_uv) or scale_uv <= 0:
+        raise ValueError("trial_browser_scale_uV must be positive and finite")
+    params["trial_browser_scale_uV"] = scale_uv
+    return {"eeg": scale_uv / 1e6}
+
+
+def _manual_trial_preview(raw, events, eligible, params, *, raw_is_broadband):
+    """Build an independent MNE browser view without changing trial eligibility."""
+    fmin = float(params["l_freq"])
+    broadband = float(params.get("broad_band_h_freq", 250.0))
+    # Older configurations have no separate display setting.
+    fmax = params.get("trial_preview_h_freq", broadband)
+    if "trial_preview_h_freq" in params and fmax not in (45, 250):
+        raise ValueError("trial_preview_h_freq must be 45 or 250 Hz.")
+    fmax = float(fmax)
+    nyquist = float(raw.info["sfreq"]) / 2
+    if not np.isfinite(fmax) or not 0 < fmin < min(fmax, nyquist):
+        raise ValueError("Invalid manual preview passband.")
+    if raw_is_broadband and fmax > broadband:
+        raise ValueError("The preview cannot recover frequencies above broad_band_h_freq.")
+    # Standard input has already been high-pass, low-pass and notch filtered.
+    # Preloading copies samples into the browser. Apply a narrower low-pass only
+    # to a separate copy, never to the source used for the analysis epochs.
+    source = raw
+    if not raw_is_broadband or fmax < broadband:
+        source = raw.copy().filter(
+            l_freq=None if raw_is_broadband else fmin,
+            h_freq=fmax if fmax < nyquist else None, method="iir",
+            iir_params=dict(order=3, ftype="butter", phase="zero-double")
+        )
+    view = mne.Epochs(source, events, tmin=-0.8, tmax=0.8, detrend=None, preload=True)
+    view = view.pick("eeg").set_eeg_reference("average")
+    # Shorter windows can reveal additional events near an edge or an annotation.
+    # Restrict the display to the same original event IDs used by the pipeline.
+    if not np.array_equal(view.selection, eligible.selection):
+        view = view[np.isin(view.selection, eligible.selection)]
+    if (not len(view) or not np.array_equal(view.selection, eligible.selection)
+            or not np.array_equal(view.events, eligible.events)
+            or view.ch_names != eligible.ch_names):
+        raise ValueError("Manual preview and eligible trials have different events or channels.")
+    view.info["bads"] = list(eligible.info["bads"])
+    params["trial_preview"] = {
+        "time_s": [float(view.tmin), float(view.tmax)],
+        "passband_hz": [fmin, min(fmax, nyquist)],
+        "sfreq_hz": float(view.info["sfreq"]),
+        "event_ids": view.selection.astype(int).tolist(),
+    }
+    return view
+
+
+def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans=None, *, raw_is_broadband=False):
     import mne, numpy as np, sys, io, json, re, ast
     from pathlib import Path
 
@@ -1828,7 +1828,11 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
         json_data["bad_channels"] = []
 
     do_auto = json_data.get("do_chan_trials_selection_automatic", False)
+    for key, column in (("samples", 0), ("codes", 2)):
+        json_data["trial_event_" + key] = np.asarray(events)[:, column].astype(int).tolist()
 
+    # Keep the original variance and eligibility calculation independent of display.
+    json_data.pop("trial_preview", None)
     raw_copy = raw.copy()
 
     raw_copy.filter(
@@ -1853,7 +1857,9 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
 
     n_trials_before = len(temp_epochs)
     all_eeg_chans = list(temp_epochs.ch_names)
-
+    # MNE selection contains indices into the original event array. These IDs
+    # can have gaps when windows are unavailable at a recording boundary.
+    available_ids = temp_epochs.selection.copy()
     json_data["bad_channels"] = clean_bad_channels_list(
         json_data.get("bad_channels", []),
         all_eeg_chans
@@ -1863,122 +1869,57 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
         json_data.get("bad_trials", [])
     )
 
-    data = temp_epochs.get_data()
-
-    chan_var = np.var(data, axis=(0, 2))
-    thresh_low = np.percentile(chan_var, 5)
-    thresh_high = np.percentile(chan_var, 95)
-
-    auto_bad_channels = [
-        ch for ch, var in zip(temp_epochs.ch_names, chan_var)
-        if var < thresh_low or var > thresh_high
-    ]
-    auto_bad_channels = [ch for ch in auto_bad_channels if ch not in seedChans]
-
-    trial_var = np.var(data, axis=(1, 2))
-    t_low = np.percentile(trial_var, 5)
-    t_high = np.percentile(trial_var, 95)
-
-    auto_bad_trials = np.where((trial_var < t_low) | (trial_var > t_high))[0].tolist()
-
     if do_auto:
-        print("🤖 Automatic artifact rejection")
+        data = temp_epochs.get_data()
 
+        chan_var = np.var(data, axis=(0, 2))
+        thresh_low = np.percentile(chan_var, 5)
+        thresh_high = np.percentile(chan_var, 95)
+
+        auto_bad_channels = [
+            ch for ch, var in zip(temp_epochs.ch_names, chan_var)
+            if var < thresh_low or var > thresh_high
+        ]
+        auto_bad_channels = [ch for ch in auto_bad_channels if ch not in seedChans]
+
+        trial_var = np.var(data, axis=(1, 2))
+        t_low = np.percentile(trial_var, 5)
+        t_high = np.percentile(trial_var, 95)
+
+        print("Automatic artifact rejection")
+        rejected = (trial_var < t_low) | (trial_var > t_high)
+        final_bad_trials = available_ids[rejected].tolist()
         final_bad_channels = clean_bad_channels_list(auto_bad_channels, all_eeg_chans)
-        final_bad_trials = clean_bad_trials_list(auto_bad_trials)
-
-        json_data["bad_channels"] = final_bad_channels
-        json_data["bad_trials"] = final_bad_trials
-
-        if len(final_bad_trials) > 0:
-            print(f"🧹 Dropping automatic bad trials: {final_bad_trials}")
-            keep_idx = np.where(~np.isin(temp_epochs.selection, final_bad_trials))[0]
-            temp_epochs = temp_epochs[keep_idx]
-
-        if len(final_bad_channels) > 0:
-            print(f"📌 Marking automatic bad channels, not dropping: {final_bad_channels}")
-            temp_epochs.info["bads"] = final_bad_channels
-        else:
-            temp_epochs.info["bads"] = []
-
     else:
-        print("🖱️ Manual artifact rejection")
-
-        user_bad_channels = clean_bad_channels_list(
-            json_data.get("bad_channels", []),
-            temp_epochs.ch_names
+        final_bad_trials = json_data["bad_trials"]
+        final_bad_channels = json_data["bad_channels"]
+        temp_epochs.info["bads"] = list(final_bad_channels)
+        print("Manual trial review. Existing excluded trial IDs:", final_bad_trials)
+        view = _manual_trial_preview(
+            raw, events, temp_epochs, json_data, raw_is_broadband=raw_is_broadband
         )
-
-        user_bad_trials = clean_bad_trials_list(
-            json_data.get("bad_trials", [])
+        low, high = json_data["trial_preview"]["passband_hz"]
+        view.plot(
+            title=f"TEP trial review | {low:g}–{high:g} Hz | −0.8 to +0.8 s",
+            butterfly=False, n_epochs=5, n_channels=len(all_eeg_chans),
+            block=True, use_opengl=True, scalings=_trial_browser_scalings(json_data)
         )
+        # MNE updates selection when the browser closes. Console output can
+        # be translated, missing, or refer to positions in a shortened list.
+        dropped = set(available_ids.tolist()) - set(view.selection.tolist())
+        final_bad_trials = sorted(set(final_bad_trials) | dropped)
+        final_bad_channels = clean_bad_channels_list(view.info["bads"], all_eeg_chans)
+        del view
 
-        if len(user_bad_channels) > 0:
-            print("📌 Using user-defined bad_channels before GUI")
-            print(f"I am marking channels: {user_bad_channels}")
-            temp_epochs.info["bads"] = user_bad_channels
-        else:
-            print("📌 No user-defined bad_channels: GUI starts with clean channels")
-            temp_epochs.info["bads"] = []
-
-        if len(user_bad_trials) > 0:
-            print("📌 User-defined bad_trials present")
-            print(f"These trials will be removed after GUI: {user_bad_trials}")
-        else:
-            print("📌 No user-defined bad_trials: all trials kept unless selected in GUI")
-
-        buffer = io.StringIO()
-        old_stdout = sys.stdout
-        sys.stdout = buffer
-
-        temp_epochs.plot(
-            butterfly=False,
-            n_epochs=5,
-            n_channels=len(temp_epochs.ch_names),
-            block=True,
-            use_opengl=True,
-            scalings={"eeg": 50e-6}
-        )
-
-        sys.stdout = old_stdout
-        log_message = buffer.getvalue()
-
-        save_bad_epochs_and_channels(log_message, experiment_dir, sub, json_data)
-        print(log_message)
-
-        gui_bad_channels = clean_bad_channels_list(
-            temp_epochs.info["bads"],
-            temp_epochs.ch_names
-        )
-
-        gui_bad_trials = clean_bad_trials_list(
-            json_data.get("bad_trials", [])
-        )
-
-        final_bad_channels = sorted(set(user_bad_channels) | set(gui_bad_channels))
-        final_bad_trials = sorted(set(user_bad_trials) | set(gui_bad_trials))
-
-        json_data["bad_channels"] = final_bad_channels
-        json_data["bad_trials"] = final_bad_trials
-
-        if len(final_bad_trials) > 0:
-            print(f"🧹 Dropping bad trials: {final_bad_trials}")
-            keep_idx = np.where(~np.isin(temp_epochs.selection, final_bad_trials))[0]
-            temp_epochs = temp_epochs[keep_idx]
-
-        if len(final_bad_channels) > 0:
-            print(f"📌 Marking bad channels, not dropping: {final_bad_channels}")
-            temp_epochs.info["bads"] = final_bad_channels
-        else:
-            temp_epochs.info["bads"] = []
-
-    json_data["bad_trials"] = clean_bad_trials_list(json_data.get("bad_trials", []))
-    json_data["bad_channels"] = clean_bad_channels_list(
-        json_data.get("bad_channels", []),
-        all_eeg_chans
-    )
-
-    temp_epochs.info["bads"] = json_data["bad_channels"]
+    if final_bad_trials:
+        keep = ~np.isin(temp_epochs.selection, final_bad_trials)
+        if not keep.any():
+            raise ValueError("Trial rejection leaves no usable epochs.")
+        temp_epochs = temp_epochs[keep]
+    temp_epochs.info["bads"] = list(final_bad_channels)
+    json_data["bad_trials"] = final_bad_trials
+    json_data["bad_channels"] = final_bad_channels
+    json_data["retained_trial_ids"] = temp_epochs.selection.astype(int).tolist()
 
     json_data["trials_tot"] = int(n_trials_before)
     json_data["trials_selected"] = int(len(temp_epochs))
@@ -1996,7 +1937,7 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
     with open(Path(experiment_dir) / f"{sub}_pars.json", "w") as json_file:
         json.dump(json_data, json_file, indent=4, sort_keys=True)
 
-    print("✅ clean_trials_channels completed")
+    print("Trial and channel review complete")
     print(f"   Trials kept: {json_data['trials_selected']} / {json_data['trials_tot']}")
     print(f"   Channels kept in object: {json_data['channels_selected']} / {json_data['channels_tot']}")
     print(f"   Marked bad channels: {json_data['bad_channels']}")
@@ -2539,29 +2480,29 @@ def apply_notch_to_offsetChans(epochs, json_data, centers=[50], apply_to_all=Fal
     data_filtered = data.copy()
 
     if apply_to_all:
-        print(f"🔧 Applico filtro Notch *aggressivo* a TUTTI i canali | Frequenze: {centers} Hz")
+        print(f"🔧 Applying the aggressive notch filter to all channels | Frequencies: {centers} Hz")
         chan_idx = range(len(epochs.ch_names))
-        json_data['notch_applied_chans'] = epochs.ch_names  # salva tutti
+        json_data['notch_applied_chans'] = epochs.ch_names  # Record all channels.
     else:
         chans = json_data.get('offsetChans', [])
         if not chans:
-            print("⚠️ Nessun canale in 'offsetChans'. Nessun notch applicato.")
+            print("⚠️ No channels in 'offsetChans'. Skipping the notch filter.")
             return epochs, json_data
         chan_idx = [epochs.ch_names.index(ch) for ch in chans if ch in epochs.ch_names]
-        print(f"🔧 Applico filtro Notch *aggressivo* a {len(chan_idx)} canali: {chans} | Frequenze: {centers} Hz")
+        print(f"🔧 Applying the aggressive notch filter to {len(chan_idx)} channels: {chans} | Frequencies: {centers} Hz")
         json_data['notch_applied_chans'] = chans
 
-    # Applica filtro notch aggressivo solo sui canali selezionati
+    # Apply the aggressive notch filter to the selected channels.
     data_filtered[:, chan_idx, :] = notch_filter(
         data[:, chan_idx, :],
         Fs=sfreq,
         freqs=centers,
         method='iir',
         iir_params=dict(
-            ftype='butter',  # filtro Butterworth
-            gpass=0.5,       # ripple massimo nel pass-band (dB)
-            gstop=40,        # attenuazione minima nello stop-band (dB)
-            order=12          # ordine elevato
+            ftype='butter',  # Butterworth filter
+            gpass=0.5,       # Maximum passband ripple in dB.
+            gstop=40,        # Minimum stopband attenuation in dB.
+            order=12          # High filter order.
         )
     )
 
@@ -2575,7 +2516,7 @@ from pathlib import Path
 
 def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variability=True):
 
-    # --- GESTIONE TRIAL-WISE VS MEAN-WISE ---
+    # Detrend each trial or the average.
     is_trials_wise = json_data.get('trials_wise', True)
     
     if not is_trials_wise:
@@ -2592,9 +2533,9 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
     assert epochs_to_process.get_data().shape[2] == len(epochs_to_process.times), \
         f"{epochs_to_process.get_data().shape[2]} vs {len(epochs_to_process.times)}"
     
-    # === CASE 1: windowed detrend attivo ===
+    # Windowed detrending enabled.
     if json_data['do_detrend']:
-        print(f"I am doing {json_data['detrend_type']} detrend")
+        print(f"Applying {json_data['detrend_type']} detrend")
         print('###')
         
         with warnings.catch_warnings():
@@ -2630,7 +2571,7 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
         )
         detrendedEpochs = epochs_detrended
         if json_data['sourceData']!='SIMS':
-            # detrendedEpochs, json_data = notch_filter_offset_chans(detrendedEpochs, json_data) # ulteriore notch solo sui offset chans inutile
+            # detrendedEpochs, json_data = notch_filter_offset_chans(detrendedEpochs, json_data) # No extra notch filter is needed for offset channels.
             post_label = f"fit{json_data['detrend_fitConstraint']}"
             basicPlots(detrendedEpochs, json_data, experiment_dir, sub, key=f'{post_label}', subPath='3.detrend', show=False)
         else:
@@ -2638,9 +2579,9 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
             basicPlots(detrendedEpochs, json_data, experiment_dir, sub, key=f'{post_label}', subPath='3.detrend', show=False)
 
         
-    # === CASE 2: detrend disattivato ===
+    # Windowed detrending disabled.
     else:
-        print('I am not doing windowed detrend')
+        print('Skipping windowed detrending')
         print('###')
         json_data['detrend_polOrder_preOffset'] = np.NaN
         #json_data['detrend_polOrder_Offset'] = np.NaN
@@ -2661,14 +2602,14 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
             detrendedEpochs = detrendedEpochs.apply_function(lambda x: nonlinear_detrend(x, order=order))
             basicPlots(detrendedEpochs, json_data, experiment_dir, sub, key=f'overallPolyOrder{order}', subPath='3.detrend', show=False)
 
-    # === Salvataggio ===
+    # Save the results.
     pkl_path = Path(experiment_dir) / '7.pkls' / f'{sub}_detrendedEpochs.pkl'
     with open(pkl_path, 'wb') as f:
         pickle.dump(detrendedEpochs, f)
 
     json_data['cn_detrendedEpochs'] = compute_condition_number_epochs_average(detrendedEpochs)
 
-    # === Opzionale: plottaggio variabilità TEP per canale ===
+    # Optionally plot TEP variability for each channel.
     if do_plot_variability:
         for name in detrendedEpochs.ch_names:
             plotTrialTepVariability(detrendedEpochs, json_data, experiment_dir, sub, chanNAME=name, operator=np.mean, save=True, parDir='postDetrend')
@@ -2676,16 +2617,10 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
     return detrendedEpochs, json_data
 
 def notch_filter_offset_chans(epochs, json_data):
-    """
-    Applica notch filter IIR ai canali presenti in json_data['offsetChans']
-    per rimuovere armoniche della powerline.
+    """Apply FIR notches to the channels listed in json_data['offsetChans'].
 
-    Parametri:
-    - epochs: mne.Epochs object
-    - json_data: dict contenente 'powerline_freq' e 'offsetChans'
-
-    Output:
-    - epochs modificato (in-place)
+    Remove the mains frequency in 'powerline_freq' and its next four
+    harmonics. Return the updated epochs and the parameter dictionary.
     """
 
     from mne.filter import notch_filter
@@ -2705,7 +2640,7 @@ def notch_filter_offset_chans(epochs, json_data):
     chan_idx = [epochs.ch_names.index(ch) for ch in chans if ch in epochs.ch_names]
 
     if chan_idx:
-        print(f"🔧 Applico notch IIR a canali offset {chans} su frequenze: {centers}")
+        print(f"🔧 Applying an IIR notch filter to offset channels {chans} at {centers} Hz")
         for f in centers:
             """
             data[:, chan_idx, :] = notch_filter(
@@ -2724,14 +2659,14 @@ def notch_filter_offset_chans(epochs, json_data):
             data[:, chan_idx, :] = notch_filter(
                                 data[:, chan_idx, :],
                                 Fs=sfreq,
-                                freqs=centers,            # tutti i notch insieme
+                                freqs=centers,            # All notch frequencies.
                                 method='fir',
-                                notch_widths=2,         # più largo (es. ±1.5 Hz)
-                                trans_bandwidth=2.0,      # zona di transizione
+                                notch_widths=2,         # Notch width in Hz.
+                                trans_bandwidth=2.0,      # Transition bandwidth in Hz.
                             )
         epochs._data = data
     else:
-        print("⚠️ Nessun canale offset trovato, nessun notch applicato.")
+        print("⚠️ No offset channels found. Skipping the notch filter.")
 
     return epochs, json_data
 
@@ -2739,17 +2674,12 @@ from scipy import signal
 import numpy as np
 
 def apply_notch_filter(data, fs, notch_freqs, quality_factor=30):
-    """
-    Applica un filtro notch alle frequenze specificate.
+    """Apply a notch filter at each frequency in notch_freqs.
 
-    Parameters:
-    - data: array 1D (n_samples) o 2D (n_channels x n_samples)
-    - fs: frequenza di campionamento (Hz)
-    - notch_freqs: lista delle frequenze notch (Hz) da eliminare
-    - quality_factor: Q-factor del filtro notch (maggiore = più stretto, default=30)
-
-    Returns:
-    - filtered_data: array filtrato della stessa forma di 'data'
+    The input can be a single time series or an array of channels by
+    samples. The sampling rate fs and notch frequencies are in Hz. Higher
+    quality_factor values produce narrower notches. Return a filtered copy
+    with the same shape as data.
     """
     filtered_data = np.copy(data)
 
@@ -2774,7 +2704,11 @@ def prepare_epochs(raw, events, temp_epochs, json_data, experiment_dir, sub):
         preload=True
     )
 
-    epochs = epochs[temp_epochs.selection]
+    retained = np.isin(epochs.selection, temp_epochs.selection)
+    if not retained.any():
+        raise ValueError("The reviewed events have no usable analysis epochs.")
+    epochs = epochs[retained]
+    json_data["epochs_final_trial_ids"] = epochs.selection.astype(int).tolist()
     epochs = epochs.pick("eeg")
 
     bad_channels = json_data.get("bad_channels", [])
@@ -2886,7 +2820,7 @@ def analyze_offset_times(epochs, json_data, experiment_dir, sub, do_plot_variabi
     json_data['detrend_meanTimeWindowOffset'] = round(mean_offset, 4)
     json_data['detrend_stdTimeWindowOffset'] = round(std_offset, 4)
 
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as json_file:
             json.dump(json_data, json_file, indent=4)
 
@@ -2902,8 +2836,9 @@ from pathlib import Path
 import numpy as np
 
 def check_detrend_need(epochs, json_data, experiment_dir, sub):
+    resolve_tep_seed_channels(epochs, json_data)
 
-    print(f"\n🔍 [{sub}] Step 1: analisi delle latenze offset")
+    print(f"\n🔍 [{sub}] Step 1: Analyzing offset latencies")
     json_data, df = analyze_offset_times(
         epochs,
         json_data,
@@ -2912,13 +2847,13 @@ def check_detrend_need(epochs, json_data, experiment_dir, sub):
         do_plot_variability=True
     )
 
-    print(f"📉 [{sub}] Step 2: Calcolo delle pendenze (computeSlopes_v4)")
+    print(f"📉 [{sub}] Step 2: Calculating slopes (computeSlopes_v4)")
     df_slopes = computeSlopes_v4(epochs, json_data, experiment_dir, sub)
 
-    print(f"📊 [{sub}] Step 3: Plot delle pendenze normalizzate (Zslope)")
+    print(f"📊 [{sub}] Step 3: Plotting standardized slopes (Zslope)")
     computeSlopesPlot(df_slopes, json_data, experiment_dir, sub, saveNote='ALL-TRIALS_preDetrend', zvalue=True)
 
-    print(f"📈 [{sub}] Step 4: Calcolo media Zslope per canale e finestra")
+    print(f"📈 [{sub}] Step 4: Calculating mean Zslope by channel and time window")
     threshold = json_data['detrend_slopeThr']
     mean_df = df_slopes.groupby(['id_twindow', 'chan'], as_index=False)['Zslope'].mean()
     
@@ -2932,19 +2867,19 @@ def check_detrend_need(epochs, json_data, experiment_dir, sub):
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(15, 17))
     for ax, title, mask in zip(
         [ax1, ax2],
-        ['All Channels', f'offsetChans Channels: {json_data["offsetChans"]}'],
+        ['All Channels', f'Channels with offsets: {json_data["offsetChans"]}'],
         [df['chan'].isin(df['chan']), df['chan'].isin(json_data['offsetChans'])]
     ):
         hist_values, bin_edges = np.histogram(df[mask]['toffsetmax'], bins=15)
         bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
         ax.bar(bin_centers, hist_values, width=np.diff(bin_edges), alpha=0.3, edgecolor='black')
         ax.axvline(json_data['detrend_modeTimeWindowOffset'], color='purple', linestyle='-.', linewidth=3, label=f'Mode {json_data['detrend_modeTimeWindowOffset']:.4f}')
-        ax.axvline(json_data['detrend_minTimeWindowOffset'], color='red', linestyle='--', linewidth=3, label='Min Detrend')
-        ax.axvline(json_data['detrend_maxTimeWindowOffset'], color='red', linestyle='--', linewidth=3, label='Max Detrend')
+        ax.axvline(json_data['detrend_minTimeWindowOffset'], color='red', linestyle='--', linewidth=3, label='Earliest offset')
+        ax.axvline(json_data['detrend_maxTimeWindowOffset'], color='red', linestyle='--', linewidth=3, label='Latest offset')
         ax.axvspan(json_data['pulse_artifact_rej_timewindow_min'],
                    json_data['pulse_artifact_rej_timewindow_max'],
                    color='k', alpha=0.3, label='Pulse Artifact Window')
-        ax.set_title(f'Histogram of toffsetmax — {title}', fontweight='bold')
+        ax.set_title(f'Distribution of peak offset times — {title}', fontweight='bold')
         ax.set_xlabel('Time (s)')
         ax.set_ylabel('Frequency')
         #ax.set_xlim(json_data['detrend_minTimeWindowOffset'], json_data['detrend_maxTimeWindowOffset'])
@@ -2956,16 +2891,16 @@ def check_detrend_need(epochs, json_data, experiment_dir, sub):
     plt.savefig(plot_path, dpi=300, bbox_inches='tight')
     plt.close(fig)
     
-    print(f"\n📌 [{sub}] Risultati:")
+    print(f"\n📌 [{sub}] Results")
     print(f"   • Zslope threshold = {threshold}")
-    print(f"   • Canali oltre soglia ({len(json_data['offsetChans'])}): {json_data['offsetChans']}")
+    print(f"   • Channels above threshold ({len(json_data['offsetChans'])}): {json_data['offsetChans']}")
     print(f"   • do_detrend = {json_data['do_detrend']}\n")
 
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as json_file:
             json.dump(json_data, json_file, indent=4, sort_keys=True)
         
-    # === Salvataggio CSV dei risultati ===
+    # Save the results as CSV.
     detrend_dir = Path(experiment_dir) / '3.detrend'
     detrend_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2975,12 +2910,10 @@ def check_detrend_need(epochs, json_data, experiment_dir, sub):
     return json_data
 
 def add_TEP_to_json(json_file, postICA_final):
-    """
-    Aggiunge le versioni TEP_3d, TEP_2d, TEP_1d al dizionario json_file esistente.
+    """Add TEP_3d, TEP_2d and TEP_1d to the existing metadata dictionary.
 
-    Parametri:
-        - json_file: dict già esistente con altri metadati
-        - postICA_final: oggetto mne.Epochs
+    Use postICA_final to store the individual trials, the channel averages
+    across trials and the mean across trials and channels. Return json_file.
     """
     data_3d = postICA_final.get_data()  # (epochs, chans, times)
 
@@ -2988,7 +2921,7 @@ def add_TEP_to_json(json_file, postICA_final):
     json_file['TEP_2d'] = data_3d.mean(axis=0).tolist()                 # (chan, time)
     json_file['TEP_1d'] = data_3d.mean(axis=0).mean(axis=0).tolist()   # (time,)
 
-    print("[INFO] Aggiunte TEP_3d, TEP_2d, TEP_1d a json_file")
+    print("[INFO] Added TEP_3d, TEP_2d and TEP_1d to json_file")
     return json_file
 
 def plot_pcist_transitions(
@@ -3107,7 +3040,7 @@ def plot_pcist_transitions(
 
     if dnst.size==0:
         print(
-            "⚠️ Nessuna componente PCIst da plottare."
+            "⚠️ No PCIst components are available to plot."
         )
         return {}
 
@@ -3672,12 +3605,12 @@ def compute_pcist_baseline_sweep(
 
     if step_ms<=0:
         raise ValueError(
-            "pcist_baseline_sweep_step_ms deve essere > 0."
+            "pcist_baseline_sweep_step_ms must be > 0."
         )
 
     if minimum_duration_ms<=0:
         raise ValueError(
-            "pcist_baseline_sweep_min_duration_ms deve essere > 0."
+            "pcist_baseline_sweep_min_duration_ms must be > 0."
         )
 
     data_min_ms=float(np.min(times_ms))
@@ -3699,7 +3632,7 @@ def compute_pcist_baseline_sweep(
     for extra in json_data.get("pcist_baseline_sweep_extra_starts_ms", []):
         extra=float(extra)
         if not np.isfinite(extra):
-            raise ValueError("Gli inizi extra della baseline PCIst devono essere finiti.")
+            raise ValueError("Additional PCIst baseline start times must be finite.")
         if sweep_start_ms <= extra <= sweep_end_ms-minimum_duration_ms:
             if not np.any(np.isclose(starts,extra,atol=1e-9,rtol=0)):
                 starts.append(extra)
@@ -3785,7 +3718,7 @@ def compute_pcist_baseline_sweep(
 
     if valid_df.empty:
         raise RuntimeError(
-            "Nessun valore PCIst valido nel baseline sweep."
+            "No valid PCIst values in the baseline sweep."
         )
 
     csv_path=out_dir/f"{sub}_PCIst_baseline_sweep.csv"
@@ -3989,7 +3922,7 @@ def compute_pcist(postICA_final,json_data,experiment_dir,sub):
         from PCIst import pci_st
     except ImportError as exc:
         raise ImportError(
-            "PCIst non installato. Eseguire: pip install PCIst"
+            "PCIst is missing. Run pip install PCIst."
         ) from exc
 
     out_dir=(
@@ -4087,12 +4020,12 @@ def compute_pcist(postICA_final,json_data,experiment_dir,sub):
 
         if pars["L"]<2:
             raise ValueError(
-                "pcist_embedding_dimension deve essere almeno 2."
+                "pcist_embedding_dimension must be at least 2."
             )
 
         if pars["tau"]<1:
             raise ValueError(
-                "pcist_embedding_delay_samples deve essere almeno 1."
+                "pcist_embedding_delay_samples must be at least 1."
             )
 
     safe_margin_ms=float(
@@ -4162,13 +4095,13 @@ def compute_pcist(postICA_final,json_data,experiment_dir,sub):
 
     if baseline_start_ms>=baseline_end_ms:
         raise ValueError(
-            "Baseline PCIst non valida dopo l'adattamento: "
+            "Invalid PCIst baseline after adjustment: "
             f"{pars['baseline_window']} ms."
         )
 
     if response_start_ms>=response_end_ms:
         raise ValueError(
-            "Finestra di risposta PCIst non valida dopo l'adattamento: "
+            "Invalid PCIst response window after adjustment: "
             f"{pars['response_window']} ms."
         )
 
@@ -5348,7 +5281,7 @@ def ICAprocessing(
     if isinstance(file,str) and file.endswith(".pkl"):
         if not os.path.isfile(file):
             raise FileNotFoundError(
-                f"File non trovato: {file}"
+                f"File not found: {file}"
             )
 
         with open(
@@ -5358,25 +5291,25 @@ def ICAprocessing(
             detrendedEpochs=pickle.load(f)
 
         print(
-            f"[INFO] Oggetto caricato da: {file}"
+            f"[INFO] Loaded object from: {file}"
         )
 
     else:
         detrendedEpochs=file
 
         print(
-            "[INFO] Oggetto passato direttamente"
+            "[INFO] Using the supplied object"
         )
 
     if detrendedEpochs is None:
         raise ValueError(
-            "ICAprocessing ha ricevuto un oggetto None."
+            "ICAprocessing received None instead of an epochs object."
         )
 
     if not json_data.get("do_ica",False):
         print(
-            "⏭️ ICA disattivata: "
-            "restituisco direttamente le epoche detrendate."
+            "⏭️ ICA disabled. "
+            "Returning the detrended epochs."
         )
 
         json_data["ICA_applied"]=False
@@ -5480,7 +5413,7 @@ def ICAprocessing(
         )
 
     print(
-        f"✅ ICA completata | "
+        f"✅ ICA complete | "
         f"tot={ica_model.n_components_} | "
         f"excluded={len(ica_model.exclude)}"
     )
@@ -5508,7 +5441,7 @@ def finalize_tep_epochs(
 
     if epochs_input is None:
         raise ValueError(
-            "finalize_tep_epochs ha ricevuto epochs_input=None."
+            "finalize_tep_epochs received epochs_input=None."
         )
 
     timestamp=json_data.get(
@@ -5542,6 +5475,7 @@ def finalize_tep_epochs(
     else:
         json_data["finalization_input"]="detrendedEpochs_noICA"
 
+    resolve_tep_seed_channels(epochs_input, json_data)
     postICA_final=postICAsteps(
         epochs_input,
         json_data,
@@ -5579,9 +5513,9 @@ def finalize_tep_epochs(
 
     if plot_tmin>=plot_tmax:
         raise ValueError(
-            f"Finestra grafica non valida: "
+            f"Invalid plotting window: "
             f"[{plot_tmin},{plot_tmax}] s; "
-            f"dati disponibili "
+            f"available data "
             f"[{data_tmin},{data_tmax}] s."
         )
 
@@ -5693,7 +5627,7 @@ def finalize_tep_epochs(
             )
 
             print(
-                "⚠️ Impossibile generare la GIF:",
+                "⚠️ Could not generate the GIF:",
                 error
             )
 
@@ -5844,7 +5778,7 @@ def finalize_tep_epochs(
         )
 
     print(
-        "✅ Finalizzazione TEP completata | "
+        "✅ TEP finalization complete | "
         f"ICA applied={json_data.get('ICA_applied',False)}"
     )
 
@@ -5882,19 +5816,7 @@ def compute_tep_natural_frequency(
         exist_ok=True
     )
 
-    seed_channels=[
-        channel
-        for channel in json_data.get(
-            "seedChans",
-            []
-        )
-        if channel in postICA_final.ch_names
-    ]
-
-    if not seed_channels:
-        raise ValueError(
-            "Nessun seed channel valido per la Natural Frequency."
-        )
+    seed_channels=resolve_tep_seed_channels(postICA_final, json_data)
 
     epochs=(
         postICA_final
@@ -5950,23 +5872,23 @@ def compute_tep_natural_frequency(
 
     if fmin<=0:
         raise ValueError(
-            f"tep_nf_fmin deve essere > 0: {fmin}"
+            f"tep_nf_fmin must be > 0: {fmin}"
         )
 
     if fmax<=fmin:
         raise ValueError(
-            "Intervallo Natural Frequency non valido: "
+            "Invalid natural frequency range: "
             f"fmin={fmin}, fmax={fmax} Hz."
         )
 
     if frequency_step_hz<=0:
         raise ValueError(
-            "tep_nf_frequency_step_hz deve essere > 0."
+            "tep_nf_frequency_step_hz must be > 0."
         )
 
     if morlet_cycles<=0:
         raise ValueError(
-            "tep_nf_n_cycles deve essere > 0."
+            "tep_nf_n_cycles must be > 0."
         )
 
     nyquist=sfreq/2.0
@@ -5993,7 +5915,7 @@ def compute_tep_natural_frequency(
 
     if len(freqs)<2:
         raise ValueError(
-            "Intervallo di frequenze insufficiente: "
+            "Insufficient frequency range: "
             f"fmin={fmin}, fmax={fmax}, "
             f"step={frequency_step_hz}, "
             f"Nyquist={nyquist:.3f} Hz."
@@ -6021,14 +5943,14 @@ def compute_tep_natural_frequency(
 
     if len(baseline_window_ms)!=2:
         raise ValueError(
-            "tep_nf_baseline_window_ms deve contenere "
-            "esattamente due valori."
+            "tep_nf_baseline_window_ms must contain "
+            "exactly two values."
         )
 
     if len(response_window_ms)!=2:
         raise ValueError(
-            "tep_nf_response_window_ms deve contenere "
-            "esattamente due valori."
+            "tep_nf_response_window_ms must contain "
+            "exactly two values."
         )
 
     baseline_start_ms=float(
@@ -6049,13 +5971,13 @@ def compute_tep_natural_frequency(
 
     if baseline_start_ms>=baseline_end_ms:
         raise ValueError(
-            "Finestra baseline Natural Frequency non valida: "
+            "Invalid natural frequency baseline window: "
             f"{baseline_window_ms} ms."
         )
 
     if response_start_ms>=response_end_ms:
         raise ValueError(
-            "Finestra di risposta Natural Frequency non valida: "
+            "Invalid natural frequency response window: "
             f"{response_window_ms} ms."
         )
 
@@ -6072,10 +5994,10 @@ def compute_tep_natural_frequency(
         or baseline_end_ms>data_max_ms
     ):
         raise ValueError(
-            "Finestra baseline Natural Frequency non contenuta "
-            "nelle epoche: dati "
+            "The natural frequency baseline window extends beyond "
+            "the epoch range "
             f"[{data_min_ms:.3f},{data_max_ms:.3f}] ms, "
-            f"richiesta [{baseline_start_ms},"
+            f"requested [{baseline_start_ms},"
             f"{baseline_end_ms}] ms."
         )
 
@@ -6084,10 +6006,10 @@ def compute_tep_natural_frequency(
         or response_end_ms>data_max_ms
     ):
         raise ValueError(
-            "Finestra post-TMS Natural Frequency non contenuta "
-            "nelle epoche: dati "
+            "The natural frequency post-TMS window extends beyond "
+            "the epoch range "
             f"[{data_min_ms:.3f},{data_max_ms:.3f}] ms, "
-            f"richiesta [{response_start_ms},"
+            f"requested [{response_start_ms},"
             f"{response_end_ms}] ms."
         )
 
@@ -6103,13 +6025,13 @@ def compute_tep_natural_frequency(
 
     if np.sum(baseline_mask)<3:
         raise ValueError(
-            "La finestra baseline non contiene abbastanza campioni: "
+            "Too few samples in the baseline window: "
             f"{baseline_window_ms} ms."
         )
 
     if np.sum(response_mask)<3:
         raise ValueError(
-            "La finestra post-TMS non contiene abbastanza campioni: "
+            "Too few samples in the post-TMS window: "
             f"{response_window_ms} ms."
         )
 
@@ -6249,12 +6171,12 @@ def compute_tep_natural_frequency(
 
     if power.ndim!=4:
         raise RuntimeError(
-            f"Shape Morlet inattesa: {power.shape}"
+            f"Unexpected Morlet array shape: {power.shape}"
         )
 
     if power.shape[-1]!=len(times_ms):
         raise RuntimeError(
-            "Numero di campioni TFR non coerente con i tempi: "
+            "TFR sample count differs from the time axis: "
             f"{power.shape[-1]} vs {len(times_ms)}."
         )
 
@@ -6311,8 +6233,8 @@ def compute_tep_natural_frequency(
         )
     ):
         raise RuntimeError(
-            "Lo spettro cumulativo Natural Frequency "
-            "non contiene valori finiti."
+            "The cumulative natural frequency spectrum "
+            "contains no finite values."
         )
 
     nf_index=int(
@@ -6901,7 +6823,7 @@ def compute_tep_natural_frequency(
     }
 
     print(
-        "✅ TEP Natural Frequency Rosanova completata"
+        "✅ Rosanova TEP natural frequency analysis complete"
     )
 
     print(
@@ -6941,8 +6863,8 @@ def compute_tep_natural_frequency(
 
     if boundary_frequency:
         print(
-            "⚠️ La Natural Frequency coincide con un limite "
-            "dell'intervallo spettrale. Interpretare con cautela."
+            "⚠️ The natural frequency lies at the edge "
+            "of the frequency range. Interpret with caution."
         )
 
     print(
@@ -7358,7 +7280,7 @@ def extractFeatures(
         )
 
     print(
-        f"✅ Feature extraction completata: "
+        f"✅ Feature extraction complete: "
         f"{fe_dir}"
     )
 
@@ -7400,12 +7322,12 @@ def computeFeatExtraction(postICA_final, json_data, experiment_dir, sub):
     # complexity metrics
     #sampen = ant.sample_entropy(reduced_data)
     #perm_entropy = ant.perm_entropy(reduced_data)
-    # save feats
+    # Save the features.
     #json_data['feat_step_sampleEntropy'] = sampen
     #json_data['feat_step_permEntropy'] = perm_entropy
     json_data['feat_step_energy'] = tep_energy
     json_data['feat_step_integral'] = tep_integral
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_parsjsontxt', 'w') as txt_file:
         for key, value in sorted(json_data.items()):
             txt_file.write(f'{key}: {value}\n')
@@ -7440,8 +7362,8 @@ def computeFeatExtraction(postICA_final, json_data, experiment_dir, sub):
 
     # 4
     plt.figure(figsize=(FIGSIZE))
-    plt.plot(postICA_final.times, postICA_final.average().get_data()[seed_indices, :].T , label=f'seed chans {json_data['seedChans']}', c='r')
-    plt.plot(postICA_final.times, json_data['feats_step'], label='average TEP', linewidth=10)
+    plt.plot(postICA_final.times * 1e3, postICA_final.average().get_data()[seed_indices, :].T * 1e6, label=f"Seed channels {json_data['seedChans']}", c='r')
+    plt.plot(postICA_final.times * 1e3, json_data['feats_step'] * 1e6, label='Mean TEP', linewidth=10)
     plt.xlabel("Time (ms)")
     plt.ylabel('Amplitude (µV) Seed TEP')
     plt.legend(loc='lower right')
@@ -7484,7 +7406,7 @@ def computeFeatExtraction_v2(
 
     if postICA_final is None:
         raise ValueError(
-            "computeFeatExtraction_v2 ha ricevuto postICA_final=None."
+            "computeFeatExtraction_v2 received postICA_final=None."
         )
 
     base_dir=Path(
@@ -7510,41 +7432,11 @@ def computeFeatExtraction_v2(
 
     times_ms=times_s*1000.0
 
-    avg_data_v=np.asarray(
-        postICA_final.average().get_data(),
-        dtype=float
-    )
-
-    avg_data_uv=avg_data_v*1e6
-
-    ch_names=list(
-        postICA_final.ch_names
-    )
-
-    seed_names=[
-        channel
-        for channel in json_data.get(
-            "seedChans",
-            []
-        )
-        if channel in ch_names
-    ]
-
-    if not seed_names:
-        raise ValueError(
-            "Nessun seed channel presente in postICA_final."
-        )
-
-    seed_indices=[
-        ch_names.index(
-            channel
-        )
-        for channel in seed_names
-    ]
-
-    json_data["seedChans"]=list(
-        seed_names
-    )
+    seed_names=resolve_tep_seed_channels(postICA_final, json_data)
+    evoked=postICA_final.average()
+    avg_data_uv=np.asarray(evoked.get_data(), dtype=float)*1e6
+    ch_names=list(getattr(evoked, "ch_names", postICA_final.ch_names))
+    seed_indices=[ch_names.index(channel) for channel in seed_names]
 
     seed_tep_uv=np.mean(
         avg_data_uv[
@@ -7570,8 +7462,8 @@ def computeFeatExtraction_v2(
         or len(feature_window_ms)!=2
     ):
         raise ValueError(
-            "standard_features_window_ms deve contenere "
-            "due valori [inizio,fine] in millisecondi."
+            "standard_features_window_ms must contain "
+            "two values [start, end] in milliseconds."
         )
 
     feature_start_ms=float(
@@ -7606,10 +7498,10 @@ def computeFeatExtraction_v2(
 
     if effective_start_ms>=effective_end_ms:
         raise ValueError(
-            "Finestra standard features non valida: "
-            f"richiesta=[{feature_start_ms},"
+            "Invalid window for standard features: "
+            f"requested=[{feature_start_ms},"
             f"{feature_end_ms}] ms; "
-            f"dati=[{data_min_ms:.3f},"
+            f"available=[{data_min_ms:.3f},"
             f"{data_max_ms:.3f}] ms."
         )
 
@@ -7620,8 +7512,8 @@ def computeFeatExtraction_v2(
 
     if np.sum(feature_mask)<2:
         raise ValueError(
-            "La finestra delle standard features "
-            "contiene meno di due campioni."
+            "The standard feature window "
+            "contains fewer than two samples."
         )
 
     feature_signal_uv=seed_tep_uv[
@@ -8003,7 +7895,7 @@ def computeFeatExtraction_v2(
         )
 
     print(
-        "✅ Standard TEP features completate"
+        "✅ Standard TEP features complete"
     )
 
     print(
@@ -8027,24 +7919,22 @@ def computeFeatExtraction_v2(
     return scalar_metrics,json_data
 
 def plot_TEP_1d_with_shading(epochs, output_path):
-    """
-    Plot della TEP media su canali e trial, con shading ± std, e salvataggio PNG.
+    """Save the mean TEP across epochs and channels as a PNG at output_path.
 
-    Parametri:
-        - epochs: oggetto mne.Epochs (es. postICA_final)
-        - output_path: percorso completo al file PNG da salvare
+    The shaded band covers one standard deviation on each side of the
+    mean at each time point. Amplitudes are in microvolts.
     """
     data = epochs.get_data()  # shape: (n_epochs, n_channels, n_times)
     times_ms = epochs.times * 1e3
-    data_uV = data * 1e6  # conversione in microvolt
+    data_uV = data * 1e6  # Convert volts to microvolts.
 
-    mean_1d = data_uV.mean(axis=(0, 1))  # media su epoche e canali
-    std_1d = data_uV.std(axis=(0, 1))    # std su epoche e canali
+    mean_1d = data_uV.mean(axis=(0, 1))  # Mean across epochs and channels.
+    std_1d = data_uV.std(axis=(0, 1))    # Standard deviation across epochs and channels.
 
     plt.figure(figsize=(10, 5))
     plt.plot(times_ms, mean_1d, color='black', linewidth=1.5, label='Mean TEP')
     plt.fill_between(times_ms, mean_1d - std_1d, mean_1d + std_1d, 
-                     color='gray', alpha=0.3, label='±1 STD')
+                     color='gray', alpha=0.3, label='±1 SD')
     plt.xlabel('Time (ms)')
     plt.ylabel('Amplitude (µV)')
     plt.xlim(-100, 400)
@@ -8054,7 +7944,7 @@ def plot_TEP_1d_with_shading(epochs, output_path):
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     plt.savefig(output_path, dpi=300)
     plt.close()
-    print(f"[INFO] Plot TEP_1d salvato in: {output_path}")
+    print(f"[INFO] TEP_1d plot saved to: {output_path}")
 
 
 
@@ -8086,7 +7976,7 @@ def selectTEPfeat(EPOCH,  json_data, experiment_dir, sub, seed=['Cz', 'Fz']):
 
     def onclick(event):
         if event.xdata is None or event.ydata is None or event.dblclick or event.button != 1:
-            return  # Ignora zoom, pan, doppi clic e tasti diversi dal sinistro
+            return  # Ignore navigation, double clicks and clicks with other mouse buttons.
         
         root = tk.Tk()
         root.withdraw()
@@ -8111,7 +8001,7 @@ def selectTEPfeat(EPOCH,  json_data, experiment_dir, sub, seed=['Cz', 'Fz']):
         for signal, ch_name, color in zip(signals, ch_names, colors):
             ax.plot(times, signal * 1e6, label=ch_name, color=color, alpha=0.8, linewidth=5)
     else:
-        ax.plot(times, signals * 1e6, label=f'average seed of {seed}', color='k', alpha=0.8, linewidth=5)
+        ax.plot(times, signals * 1e6, label=f'Mean across seed channels {seed}', color='k', alpha=0.8, linewidth=5)
 
     ax.axvline(0, color='red', linestyle='--')
     ax.set_xlabel("Time (ms)")
@@ -8133,13 +8023,13 @@ def selectTEPfeat(EPOCH,  json_data, experiment_dir, sub, seed=['Cz', 'Fz']):
 
 def set_plot_params(fontsize=16):
     plt.rcParams.update({
-        'font.size': fontsize,            # Dimensione generale del font
-        'axes.labelsize': fontsize,       # Dimensione dei label degli assi
-        'axes.titlesize': fontsize,       # Dimensione del titolo degli assi
-        'xtick.labelsize': fontsize,      # Dimensione dei tick dell'asse x
-        'ytick.labelsize': fontsize,      # Dimensione dei tick dell'asse y
-        'legend.fontsize': fontsize*0.75,      # Dimensione della legenda
-        'figure.titlesize': fontsize      # Dimensione del titolo della figura
+        'font.size': fontsize,            # Default font size.
+        'axes.labelsize': fontsize,       # Axis label font size.
+        'axes.titlesize': fontsize,       # Axes title font size.
+        'xtick.labelsize': fontsize,      # X-axis tick label size.
+        'ytick.labelsize': fontsize,      # Y-axis tick label size.
+        'legend.fontsize': fontsize*0.75,      # Legend font size.
+        'figure.titlesize': fontsize      # Figure title font size.
     })
 
 FIGSIZE=19, 11
@@ -8166,42 +8056,40 @@ def shift_signal_by_mask(signal, mask):
     return shifted_signal, n_shift
 
 def polyfit_constrained_start(x, y, order, x0, y0):
+    """Fit a polynomial of the requested order through (x0, y0).
+
+    Return the fitted values and the free coefficients in shifted
+    coordinates. The constant term is fixed by the constraint.
     """
-    Fit polinomiale di grado `order`, vincolato a passare da (x0, y0).
-    Ritorna: trend_line, coeffs (inclusi i coef. vincolati, cioè con il termine costante = y0)
-    """
-    # Shift dei dati rispetto al vincolo
+    # Center the data at the constraint point.
     x_shifted = x - x0
     y_shifted = y - y0
 
-    # Costruzione della matrice di Vandermonde senza termine costante (che è y0)
-    X = np.vander(x_shifted, N=order+1)[:, :-1]  # esclude il termine x^0
+    # Build the Vandermonde matrix without the fixed constant term.
+    X = np.vander(x_shifted, N=order+1)[:, :-1]  # Omit x^0.
 
-    # Fit dei coefficienti rimanenti
+    # Estimate the free coefficients.
     coeffs_reduced = np.linalg.lstsq(X, y_shifted, rcond=None)[0]
 
-    # Ricostruzione del polinomio completo: y0 + a₁(x−x₀) + a₂(x−x₀)² + ...
+    # Restore the fixed intercept y0 in the fitted curve.
     trend_line = y0 + np.polyval(np.append(coeffs_reduced, 0), x_shifted)
 
-    # Coefficienti del polinomio globale (per compatibilità)
-    # NB: per avere anche il termine costante effettivo, ricostruiamo il polinomio globale
-    full_poly = np.poly1d(np.append(coeffs_reduced, 0))  # append 0 per x^0
+    # Reconstruct the polynomial in shifted coordinates.
+    # The fixed intercept is added separately when evaluating the curve.
+    full_poly = np.poly1d(np.append(coeffs_reduced, 0))  # Append zero for x^0.
     poly_coeffs = full_poly.integ()(x - x0) * 0 + y0 + np.polyval(full_poly, x - x0)
 
     return trend_line, coeffs_reduced
 
 
 def compute_condition_number_epochs_average(epochs):
-    """
-    Calcola il numero di condizionamento della matrice dei dati EEG
-    dell'oggetto `epochs.average()`, ovvero la media degli Epochs.
+    """Return the condition number of the trial-averaged EEG matrix.
 
-    Restituisce:
-    - Il numero di condizionamento della matrice EEG media.
+    Rows represent channels and columns represent time points.
     """
-    evoked_data = epochs.average().data  # Matrice (n_channels, n_times)
+    evoked_data = epochs.average().data  # Matrix of channels by time points.
 
-    # Calcolo del numero di condizionamento usando la SVD
+    # The default condition number uses singular values.
     condition_number = np.linalg.cond(evoked_data)
 
     return condition_number
@@ -8235,7 +8123,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
 
     if len(picks_ica) < 2:
         raise ValueError(
-            f"Troppi pochi canali buoni per ICA. "
+            f"Too few good channels for ICA. "
             f"Good EEG channels={len(picks_ica)}, bad_channels={bad_channels}"
         )
 
@@ -8300,18 +8188,18 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
             max_prob = probs.max()
 
             if label in artifact_tags and max_prob >= label_prob_threshold:
-                print(f"❌ IC {i}: {label} (prob: {max_prob:.2f}) – escluso automaticamente")
+                print(f"❌ IC {i}: {label} (prob: {max_prob:.2f}) – automatically excluded")
                 auto_excluded.append(i)
             else:
-                print(f"✅ IC {i}: {label} (prob: {max_prob:.2f}) – mantenuto automaticamente")
+                print(f"✅ IC {i}: {label} (prob: {max_prob:.2f}) – automatically retained")
 
         low_eigen_excluded = np.where(eigenvalues <= threshold)[0].tolist()
 
-        print(f"[Auto-tagging] Componenti escluse per ICLabel: {auto_excluded}")
-        print(f"[Autovalori] Componenti escluse eigenvalue <= {threshold:.4f}: {low_eigen_excluded}")
+        print(f"[ICLabel] Automatically excluded components: {auto_excluded}")
+        print(f"[Eigenvalues] Components excluded at eigenvalue <= {threshold:.4f}: {low_eigen_excluded}")
 
     else:
-        print("🚫 Esclusione automatica disattivata.")
+        print("🚫 Automatic exclusion disabled.")
 
     initial_excluded = sorted(set(auto_excluded + low_eigen_excluded)) if autoReject else []
     ica.exclude = initial_excluded.copy()
@@ -8369,7 +8257,7 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
         threshold,
         color="r",
         linestyle="--",
-        label=f"Threshold ({threshold_percentile}° percentile)"
+        label=f"Percentile threshold ({threshold_percentile})"
     )
 
     ax.set_xlabel("ICA component")
@@ -8407,14 +8295,14 @@ def run_ica_filtering_v3(EPOCHS, json_data, experiment_dir, sub,
         try:
             from common import tmspath_utils_adj
 
-            print(f"🖱️ Manual ICA check. Componenti pre-marcate: {ica.exclude}")
+            print(f"🖱️ Manual ICA check. Preselected exclusions: {ica.exclude}")
             ica = tmspath_utils_adj.ICApp(
                 ica,
                 epochs_ica.copy()
             )
 
         except ImportError:
-            print("⚠️ tmspath_utils_adj non disponibile. Salto ispezione manuale.")
+            print("⚠️ tmspath_utils_adj is unavailable. Skipping manual review.")
 
     final_excluded = sorted(set([int(x) for x in ica.exclude]))
     ica.exclude = final_excluded
@@ -8551,7 +8439,7 @@ def plot_topomap(postICA_final,
                  subDir='4.postICA',saveNote='postICA'):
     do_run=1
     if do_run:
-        # Concatenare gli intervalli
+        # Concatenate the intervals.
         times = [postICA_final.times.min(), 0, 0.010, 0.015, 0.020, 0.030, 0.040, 0.050, 0.060, 0.070, 0.080, 0.090, 0.100, 0.200, 0.299, postICA_final.times.max()]
         fig=postICA_final.average().plot_topomap(times, show=False,
                              ch_type='eeg', 
@@ -8564,16 +8452,16 @@ def plot_topomap(postICA_final,
 
         times = np.linspace(postICA_final.times.min(), postICA_final.times.max())
         evoked = postICA_final.average()
-        fig, ax = plt.subplots(1, 1, figsize=(8, 8))  # Assicuriamoci che ci sia un solo asse
+        fig, ax = plt.subplots(1, 1, figsize=(8, 8))  # Use a single axis for all frames.
         fig.suptitle("Scalp Topomap over Time")
         def update(frame):
-            ax.clear()  # Puliamo l'asse per il nuovo tempo
+            ax.clear()  # Clear the previous frame.
             evoked.plot_topomap(times=[frame], ch_type='eeg', contours=10, axes=ax, show=False, colorbar=False)
             ax.set_title(f"Time: {frame:.3f} s")
         ani = FuncAnimation(fig, update, frames=times, repeat=False)
         output_path = os.path.join(experiment_dir, f"{subDir}/{sub}_scalpmaptime_{saveNote}.gif")
-        ani.save(output_path, writer='ffmpeg', fps=2)  # Cambia fps per regolare la velocità
-        print(f"Video salvato in: {output_path}")
+        ani.save(output_path, writer='ffmpeg', fps=2)  # Adjust the frame rate to control playback speed.
+        print(f"Video saved to: {output_path}")
         plt.close()
 
 def plot_gmfp(postICA_final, json_data, experiment_dir, sub, FEAT=['Cz', 'Fx']):
@@ -8590,17 +8478,10 @@ def plot_gmfp(postICA_final, json_data, experiment_dir, sub, FEAT=['Cz', 'Fx']):
 
 
 def find_outlier_channels_by_twindow_v2(df_slopes, threshold=3):
-    """
-    Identifica i canali che hanno almeno un trial con |Zslope| > threshold
-    in ogni finestra temporale (id_twindow).
-    
-    Parametri:
-    - df_slopes: DataFrame con colonne 'id_twindow', 'chan', 'Zslope'.
-    - threshold: soglia in unità Z-score (default=3).
-    
-    Ritorna:
-    - outlier_channels: dict con time window come chiave e lista di canali outlier come valore.
-    - found_outlier: True se almeno un outlier è stato trovato.
+    """Flag a channel if any trial has an absolute Zslope above threshold.
+
+    Group df_slopes by id_twindow and chan. Return a mapping from time
+    windows to affected channels and a flag indicating any detection.
     """
     outlier_channels = {}
     found_outlier = False
@@ -8622,54 +8503,43 @@ def find_outlier_channels_by_twindow_v2(df_slopes, threshold=3):
 
 
 def find_outlier_channels_by_twindow(df_slopes, threshold=3):
+    """Detect large positive mean slopes within each time window.
+
+    For each channel, compare the mean Zslope across trials with threshold
+    times its standard deviation. Return a mapping from time windows to
+    affected channels and a flag indicating any detection.
     """
-    Identifica i canali che hanno una media di ZSlope superiore a 3 sigma in ogni finestra temporale.
-    
-    Parametri:
-    - df_slopes: DataFrame contenente le colonne 'id_twindow', 'chan' e 'Zslope'.
-    - threshold: Soglia in deviazioni standard per considerare un canale anomalo (default=3).
-    
-    Ritorna:
-    - Dizionario con finestre temporali come chiavi e liste di canali outlier come valori.
-    - Booleano True se almeno una finestra temporale contiene outlier, altrimenti False.
-    """
-    # Dizionario per contenere i canali outlier per ogni finestra temporale
+    # Store outliers by time window.
     outlier_channels = {}
     found_outlier = False
 
-    # Loop su ogni finestra temporale unica
+    # Process each time window separately.
     for time_window in df_slopes['id_twindow'].unique():
-        # Filtra i dati per la finestra temporale corrente
+        # Select rows for the current time window.
         df_time_window = df_slopes[df_slopes['id_twindow'] == time_window]
         
-        # Calcola la media e la deviazione standard di ZSlope per tutti i canali
+        # Compute each channel's mean and standard deviation of Zslope.
         mean_zslope = df_time_window.groupby('chan')['Zslope'].mean()
         std_zslope = df_time_window.groupby('chan')['Zslope'].std()
 
-        # Identifica i canali con valore medio di ZSlope superiore alla soglia di 3 sigma
+        # Compare each channel mean with its own standard deviation times the threshold.
         outliers = mean_zslope[mean_zslope > threshold * std_zslope].index.tolist()
 
-        # Salva gli outlier se presenti
+        # Store only windows containing outliers.
         if outliers:
             outlier_channels[time_window] = outliers
-            found_outlier = True  # Almeno un outlier trovato
+            found_outlier = True  # At least one outlier was detected.
 
     return outlier_channels, found_outlier
 
 
 
 def find_outlier_channels_by_twindow_v3(df_slopes, threshold=3):
-    """
-    Identifica i canali che hanno una media di ZSlope superiore alla media globale ± threshold * std 
-    in ogni finestra temporale, e stampa lo Z-score medio per ogni canale outlier.
-    
-    Parametri:
-    - df_slopes: DataFrame con colonne 'id_twindow', 'chan' e 'Zslope'.
-    - threshold: Soglia in deviazioni standard per considerare un canale anomalo (default=3).
-    
-    Ritorna:
-    - Dizionario con finestre temporali come chiavi e liste di canali outlier come valori.
-    - Booleano True se almeno una finestra temporale contiene outlier, altrimenti False.
+    """Detect outliers in channel mean slopes for each time window.
+
+    Standardize the channel means across channels. Report channels whose
+    absolute z-score exceeds threshold. Return a mapping from time windows
+    to affected channels and a flag indicating any detection.
     """
     outlier_channels = {}
     found_outlier = False
@@ -8677,26 +8547,26 @@ def find_outlier_channels_by_twindow_v3(df_slopes, threshold=3):
     for time_window in df_slopes['id_twindow'].unique():
         df_time_window = df_slopes[df_slopes['id_twindow'] == time_window]
 
-        # Calcola la media Zslope per ciascun canale
+        # Compute each channel's mean Zslope.
         mean_zslope_per_chan = df_time_window.groupby('chan')['Zslope'].mean()
 
-        # Calcola media e std globale tra canali
+        # Compute the mean and standard deviation across channels.
         global_mean = mean_zslope_per_chan.mean()
         global_std = mean_zslope_per_chan.std()
 
-        # Calcola Z-score normalizzato per ciascun canale
+        # Standardize each channel relative to the group.
         zscore = (mean_zslope_per_chan - global_mean) / global_std
 
-        # Identifica outlier sopra o sotto soglia
+        # Check both tails.
         outliers = zscore[abs(zscore) > threshold]
 
         if not outliers.empty:
             outlier_channels[time_window] = outliers.index.tolist()
             found_outlier = True
 
-            print(f"\n[Time window: {time_window}] Canali outlier (Z-score > ±{threshold}):")
+            print(f"\n[Time window: {time_window}] Outlier channels (absolute Z-score >{threshold}):")
             for chan in outliers.index:
-                print(f" - Canale: {chan}, Z-score medio: {zscore[chan]:.2f}")
+                print(f" - Channel: {chan}, mean Z-score: {zscore[chan]:.2f}")
 
     return outlier_channels, found_outlier
 
@@ -8711,7 +8581,7 @@ def run_ica_artist_ext_only(EPOCHS, n_components=None, ext_threshold_uv=30, manu
                                 random_state=42)
     ica.fit(EPOCHS)
 
-    # Estrai le sorgenti ICA
+    # Extract ICA sources.
     
     sources = ica.get_sources(EPOCHS).get_data() * 1e6  # μV
     
@@ -8722,18 +8592,18 @@ def run_ica_artist_ext_only(EPOCHS, n_components=None, ext_threshold_uv=30, manu
         # RAW: (n_components, n_times)
         max_abs = np.max(np.abs(sources), axis=1)
     else:
-        raise ValueError("Formato sorgenti ICA non riconosciuto.")
+        raise ValueError("Unrecognized ICA source format.")
     
     excluded_components = np.where(max_abs > ext_threshold_uv)[0].tolist()
 
 
-    print(f"Componenti escluse (criterio EXT: |amp| > {ext_threshold_uv}μV in qualsiasi punto): {excluded_components}")
+    print(f"Excluded components (EXT criterion: |amp| > {ext_threshold_uv}μV at any time point): {excluded_components}")
     ica.exclude = excluded_components
 
-    # Applica ICA
+    # Apply the ICA reconstruction.
     postICA_raw = ica.apply(EPOCHS.copy())
 
-    # Salva i plot
+    # Save plots.
     all_components = set(np.arange(ica.get_components().shape[1]))
     remaining_components = list(all_components - set(excluded_components))
 
@@ -8768,7 +8638,7 @@ def run_ica_artist_tms_events(raw, events, n_components=None,
     lag_ms = json_data['baseline_cor_tmin']*-1000
     lag_samples = int(lag_ms / 1000 * sfreq)
 
-    # ----------- Rimozione media opzionale su intervalli ritardati -----------
+    # Optionally subtract the mean over delayed intervals.
     if demean_between_events:
         eeg_data = raw.get_data(picks='eeg') * 1e6  # μV
         eeg_picks = mne.pick_types(raw.info, eeg=True)
@@ -8782,7 +8652,7 @@ def run_ica_artist_tms_events(raw, events, n_components=None,
             segment_mean = np.mean(segment, axis=1, keepdims=True)
             eeg_data[:, start:end] -= segment_mean
 
-        raw._data[eeg_picks] = eeg_data / 1e6  # torna in Volt
+        raw._data[eeg_picks] = eeg_data / 1e6  # Convert back to volts.
 
     # ----------- ICA -----------
     ica_random_state=int(
@@ -8802,7 +8672,7 @@ def run_ica_artist_tms_events(raw, events, n_components=None,
    
     ica.fit(raw)
 
-    sources = ica.get_sources(raw).get_data() * 1e6  # sorgenti in μV
+    sources = ica.get_sources(raw).get_data() * 1e6  # Sources in µV.
 
     n_components = sources.shape[0]
     excluded_components = []
@@ -8820,7 +8690,7 @@ def run_ica_artist_tms_events(raw, events, n_components=None,
                 break
 
     excluded_components = sorted(set(excluded_components))
-    print(f"Componenti escluse (criterio EXT: ±{ext_threshold_uv}μV entro {window_ms}ms da eventi): {excluded_components}")
+    print(f"Excluded components (EXT criterion: ±{ext_threshold_uv}μV within {window_ms} ms of events): {excluded_components}")
     ica.exclude = excluded_components
 
     postICA_raw = ica.apply(raw.copy())
@@ -8839,23 +8709,23 @@ def run_ica_artist_tms_events(raw, events, n_components=None,
 
 
 def plot_customTEP(EPOCHS, subDir, key, FIGSIZE):
-    # Calcolo e configurazione dei dati
-    fig, ax = plt.subplots(1, 1, figsize=FIGSIZE)  # Grafico più largo per una migliore visualizzazione
+    # Prepare the data and figure.
+    fig, ax = plt.subplots(1, 1, figsize=FIGSIZE)  # Allow more horizontal space.
 
-    mat = np.mean(EPOCHS.get_data(), axis=0).T
+    mat = np.mean(EPOCHS.get_data(), axis=0).T * 1e6
     times = EPOCHS.times
     
-    # Traccia la linea del segnale
+    # Plot the signal.
     b = ax.plot(
         times, 
         mat, 
         c='blue', 
         #label='REF', 
         alpha=0.7, 
-        linewidth=1.5  # Linea più visibile
+        linewidth=1.5  # Emphasize the signal trace.
     )
     
-    # Linee verticali
+    # Mark window boundaries.
     ax.axvline(
         x=json_data['pulse_artifact_rej_timewindow_min'], 
         linewidth=2.5, 
@@ -8889,11 +8759,11 @@ def plot_customTEP(EPOCHS, subDir, key, FIGSIZE):
         label='Offset Detrend End'
     )
 
-    # Ombreggiatura per la finestra del Offset
+    # Shade the offset window.
     ax.fill_between(
         times, 
-        mat.min(),  # Valore minimo del segnale
-        mat.max(),  # Valore massimo del segnale
+        mat.min(),  # Signal minimum.
+        mat.max(),  # Signal maximum.
         where=(
             (times >= 0) & 
             (times <= json_data['detrend_modeTimeWindowOffset']  + (json_data['detrend_offsetOddSamples'] * 1e-3))
@@ -8903,11 +8773,11 @@ def plot_customTEP(EPOCHS, subDir, key, FIGSIZE):
         label='Offset Detrend Window'
     )
     
-    # Ombreggiatura per la finestra del pulse artifact
+    # Shade the pulse artifact window.
     ax.fill_between(
         times, 
-        mat.min(),  # Valore minimo del segnale
-        mat.max(),  # Valore massimo del segnale
+        mat.min(),  # Signal minimum.
+        mat.max(),  # Signal maximum.
         where=(
             (times >= json_data['pulse_artifact_rej_timewindow_min']) & 
             (times <= json_data['pulse_artifact_rej_timewindow_max'])
@@ -8918,7 +8788,7 @@ def plot_customTEP(EPOCHS, subDir, key, FIGSIZE):
     )
 
     ax.set_xlim(-0.1, 0.4)
-    ax.set_ylim(mat.min() + 0 * abs(mat.min()), mat.max() + 0 * abs(mat.max()))  # Margini extra per evitare tagli
+    ax.set_ylim(mat.min() + 0 * abs(mat.min()), mat.max() + 0 * abs(mat.max()))  # Add margins to avoid clipping.
     ax.set_xlabel("Time (s)", fontweight='bold')
     ax.set_ylabel("Amplitude (μV)", fontweight='bold')
     ax.tick_params(axis='both', which='major')
@@ -8971,9 +8841,9 @@ def get_epoch_plot_limits(epochs,json_data):
 
     if plot_min>=plot_max:
         raise ValueError(
-            f"Limiti grafici non validi: "
+            f"Invalid plot limits: "
             f"[{plot_min},{plot_max}] s; "
-            f"dati disponibili [{data_min},{data_max}] s."
+            f"available data [{data_min},{data_max}] s."
         )
 
     return plot_min,plot_max
@@ -9154,7 +9024,7 @@ def create_butterfly_topomap_gif(
         tep=evoked.data.T
         times_data=evoked.times
     else:
-        raise TypeError("epochs deve essere un oggetto mne.Epochs oppure mne.Evoked.")
+        raise TypeError("epochs must be an mne.Epochs or mne.Evoked object.")
 
     if tmin is None:
         tmin=float(times_data.min())
@@ -9264,7 +9134,7 @@ def create_butterfly_topomap_gif(
 
     json_data[f"gif_{saveNote}_butterfly_topomap"]=str(gif_path)
 
-    print(f"✅ GIF salvata: {gif_path}")
+    print(f"✅ GIF saved: {gif_path}")
 
     return gif_path,json_data
     
@@ -9277,7 +9147,7 @@ def runICA(detrendedEpochs):
     n_components = len(detrendedEpochs.ch_names) - len(detrendedEpochs.info['bads']) - 1
     print(n_components)
     json_data['n_components'] = n_components
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as txt_file:
         for key, value in sorted(json_data.items()):
             txt_file.write(f'{key}: {value}\n')
@@ -9303,8 +9173,8 @@ def runICA(detrendedEpochs):
     channel noise
     other
     """
-    for idx, i  in enumerate(ic_labels['labels']):
-        print(idx+1, i)
+    for idx, label in enumerate(ic_labels['labels']):
+        print(idx, label)
     
     return ic_labels, ica
 
@@ -9326,21 +9196,21 @@ def extract_psd_features(epochs, note, experiment_dir, json_data):
     data = epochs.get_data()
     n_trials, n_channels, n_times = data.shape
 
-    # Concatenazione trial → (n_channels, n_times * n_trials)
+    # Concatenate trials into a matrix of shape (n_channels, n_times * n_trials).
     data_concat = data.transpose(1, 0, 2).reshape(n_channels, n_times * n_trials)
 
     freqs, psds = welch(data_concat, fs=sfreq, average='mean', nperseg=1024)
 
     results = []
 
-    # === Freq range usato per il fit
+    # Frequency range used for the fit.
     freq_range = (json_data['l_freq'], json_data['h_freq']*2)
 
     for ch_idx, ch_name in enumerate(epochs.ch_names):
         fm = FOOOF(aperiodic_mode='fixed')
         fm.fit(freqs, psds[ch_idx])#, freq_range=freq_range)
 
-        # Plot limitato al freq_range
+        # Restrict the plot to freq_range.
         figp = fm.plot(freq_range=freq_range, 
                 save_fig=True,
                 file_name=f'chan_{ch_name}_{note}',
@@ -9378,12 +9248,12 @@ def extract_psd_features(epochs, note, experiment_dir, json_data):
             'snr_index_narrow': snr_index_narrow,
         })
 
-    # === Salva risultati
+    # Save results.
     df = pd.DataFrame(results)
     df.to_csv(save_dir / f"{note}.csv", index=False)
     df.to_pickle(save_dir / f"{note}.pkl")
 
-    # === Plot riepilogativo
+    # Summary plot.
     fig, axs = plt.subplots(2, 2, figsize=(16, 21))
     fig.suptitle(note)
 
@@ -9419,7 +9289,7 @@ def extract_psd_features(epochs, note, experiment_dir, json_data):
     plt.savefig(save_dir / "summary_plots_hbar.png", dpi=150)
     plt.close()
 
-    print(f"✅ FOOOF PSD features salvate e plottate in: {save_dir}")
+    print(f"✅ FOOOF PSD features and plots saved to: {save_dir}")
     return df
     
 def save_bad_epochs_and_channels(info_string, experiment_dir, sub, json_data):
@@ -9434,7 +9304,7 @@ def save_bad_epochs_and_channels(info_string, experiment_dir, sub, json_data):
     
     json_data['bad_trials']=bad_epochs
     
-    # Salva parametri
+    # Save the analysis parameters.
     with open(Path(experiment_dir) / f'{sub}_pars.json', 'w') as json_file:
             json.dump(json_data, json_file, indent=4, sort_keys=True)
 
@@ -9466,7 +9336,7 @@ def plotTrialTepVariability(
         :,
         channel_index,
         :
-    ]
+    ] * 1e6  # Work on a display copy, keep Epochs and PKLs in V.
 
     fig,ax=plt.subplots(
         figsize=figsize
@@ -9511,7 +9381,7 @@ def plotTrialTepVariability(
     )
 
     ax.set_ylabel(
-        "Amplitude [V]"
+        "Amplitude [µV]"
     )
 
     ax.legend()
@@ -9590,12 +9460,12 @@ def computeTimeMasks(epochs, chan, trial, json_data, do_plot=False, offset=0.20,
     if do_plot:
         import matplotlib.pyplot as plt
         plt.figure(figsize=(11,7))
-        plt.plot(t,sigAll,label='signal (all)')
-        plt.plot(t[idx_temp],sig,label='signal (temp window)')
-        plt.scatter(t_peak,sigAll[i_peak],s=60,label=f'peak @ {t_peak:.4f}s')
+        plt.plot(t,sigAll,label='Full signal')
+        plt.plot(t[idx_temp],sig,label='Signal in selected window')
+        plt.scatter(t_peak,sigAll[i_peak],s=60,label=f'Peak at {t_peak:.4f} s')
         plt.axvline(x=t_min_off,linestyle='--',label=f"minTimeWindowOffset={t_min_off}")
         plt.axvline(x=t_max_off,linestyle='--',label=f"maxTimeWindowOffset={t_max_off}")
-        plt.title(plot_title or f"chan={chan}, trial={trial}")
+        plt.title(plot_title or f"Channel {chan}, trial {trial}")
         plt.legend(loc='best')
         if plot_path:
             plt.savefig(plot_path,dpi=150,bbox_inches='tight');plt.close()
@@ -9794,27 +9664,17 @@ def computeTimeMasks_old(epochs, chan, trial, do_plot=False, offset=0.20):
     return maskPreOffset, maskOffset, maskPostOffset
 
 def computeSlopes_v4(epochs, json_data, experiment_dir, sub, saveNote=f'plotTrialTepVariability'):
-    """
-    Compute slopes of linear regressions for EEG data across time windows and trials.
-    
-    Parameters:
-        epochs: MNE Epochs object
-            EEG data segmented into epochs.
-        normalized_distances: array
-            Array of normalized distances for each channel.
-        channel_names: list
-            List of channel names corresponding to the distances.
-        saveNote: str
-            A string used for saving plots or notes.
+    """Fit a linear slope for each EEG channel, trial and time window.
 
-    Returns:
-        df_slopes: DataFrame
-            Dataframe containing slopes, intercepts, and distance information.
+    Use the offset windows in json_data and the center of the valid seed
+    channels. Return a DataFrame containing the regression parameters,
+    normalized distance from the seed center and slopes standardized
+    within each time window.
     """
-    # compute distance
+    # Keep whole-montage slope diagnostics, but use only valid seeds for the ROI centre.
+    seed_channels = resolve_tep_seed_channels(epochs, json_data)
     evoked = epochs
-    positions = np.array([ch['loc'][:3] for ch in evoked.info['chs']])  # Estrai solo le coordinate (x, y, z)
-    seed_channels = json_data['seedChans']
+    positions = np.array([ch['loc'][:3] for ch in evoked.info['chs']])
     seed_indices = [evoked.info['ch_names'].index(ch_name) for ch_name in seed_channels]
     seed_positions = positions[seed_indices]
     mean_seed_position = np.mean(seed_positions, axis=0)
@@ -9959,12 +9819,12 @@ def computeSlopesPlot_v3(df_slopes, sub,
     ntrial = df_slopes['id_trial'].nunique()
     timeMaskLabels = ['preOffset', 'offset', 'postOffset']
     
-    # Dizionario e flag
+    # Initialize the results and detection flag.
     outlier_channels_by_twindow = {}
     found_outlier = False
     df_outliers_list = []
 
-    # ANOVA per ciascuna finestra
+    # Run ANOVA separately for each window.
     for time_window in timeMaskLabels:
         df_time_window = df_slopes[df_slopes["id_twindow"] == time_window]
         channel_groups = [df_time_window[df_time_window["chan"] == chan][VAR] for chan in df_time_window["chan"].unique()]
@@ -9972,7 +9832,7 @@ def computeSlopesPlot_v3(df_slopes, sub,
 
     # Plot swarm/pointplot
     fig, ax = plt.subplots(1, 3, figsize=(15, 19), sharex=sharex, sharey=True)
-    fig.suptitle(f'{saveNote} - N° Trials: {ntrial}')
+    fig.suptitle(f'{saveNote} - Trials: {ntrial}')
 
     for idx, label in enumerate(timeMaskLabels):
         data_subset = df_slopes[df_slopes['id_twindow'] == label]
@@ -9995,7 +9855,7 @@ def computeSlopesPlot_v3(df_slopes, sub,
         ax[idx].set_xlabel(VAR)
         ax[idx].set_ylabel('Channels')
 
-        # --- Calcolo media e outlier per canale ---
+        # Calculate each channel mean and identify outliers.
         mean_per_chan = data_subset.groupby("chan")[VAR].mean()
         global_mean = mean_per_chan.mean()
         global_std = mean_per_chan.std()
@@ -10017,13 +9877,13 @@ def computeSlopesPlot_v3(df_slopes, sub,
             found_outlier = True
 
 
-    # Salva plot swarm/pointplot
+    # Save the combined swarm and point plot.
     out_path = os.path.join(experiment_dir, subPath, f'{VAR}_{saveNote}.png')
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
 
-    # KDE plot per canali seed
+    # Plot the seed channel density estimates.
     df_slopes_seed = df_slopes[df_slopes["chan"].isin(json_data['seedChans'])] if json_data else df_slopes
     timeMaskLabels = df_slopes['id_twindow'].unique()
     groups = [df_slopes_seed[df_slopes_seed['id_twindow'] == label][VAR] for label in timeMaskLabels]
@@ -10035,12 +9895,12 @@ def computeSlopesPlot_v3(df_slopes, sub,
     plt.ylim(0, 0.75)
 
     seed_list = json_data["seedChans"] if json_data and "seedChans" in json_data else "ALL"
-    plt.title(f'{saveNote} - N° Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n seedChans={seed_list}')
+    plt.title(f'{saveNote} - Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n Seed channels={seed_list}')
     histo_path = os.path.join(experiment_dir, subPath, f'histo_{VAR}_{saveNote}.png')
     plt.savefig(histo_path, dpi=300, bbox_inches='tight')
     plt.close()
 
-    # Unisci risultati per finestra in unico DataFrame
+    # Combine results from all windows in one DataFrame.
     df_outliers_all = pd.concat(df_outliers_list, ignore_index=True)
 
     return outlier_channels_by_twindow, found_outlier, df_outliers_all
@@ -10063,7 +9923,7 @@ def computeSlopesPlot_v2(df_slopes,
     timeMaskLabels = ['preOffset', 'offset', 'postOffset']
     outlier_channels = {}
 
-    # Calcolo ANOVA per ogni time window
+    # Run ANOVA separately for each time window.
     anova_results = []
     for time_window in timeMaskLabels:
         df_time_window = df_slopes[df_slopes["id_twindow"] == time_window]
@@ -10073,9 +9933,9 @@ def computeSlopesPlot_v2(df_slopes,
 
     df_anova_results = pd.DataFrame(anova_results)
 
-    # Plot a 3 pannelli
+    # Draw three panels.
     fig, ax = plt.subplots(1, 3, figsize=(15, 19), sharex=sharex, sharey=True)
-    fig.suptitle(f'{saveNote} - N° Trials: {ntrial}')
+    fig.suptitle(f'{saveNote} - Trials: {ntrial}')
 
     for idx, label in enumerate(timeMaskLabels):
         data_subset = df_slopes[df_slopes['id_twindow'] == label]
@@ -10099,7 +9959,7 @@ def computeSlopesPlot_v2(df_slopes,
         ax[idx].set_xlabel(VAR)
         ax[idx].set_ylabel('Channels')
 
-        # --- Calcolo outlier medi per canale in questa finestra ---
+        # Identify outliers using channel means in the current window.
         mean_per_chan = data_subset.groupby("chan")[VAR].mean()
         global_mean = mean_per_chan.mean()
         global_std = mean_per_chan.std()
@@ -10109,13 +9969,13 @@ def computeSlopesPlot_v2(df_slopes,
         if not outliers.empty:
             outlier_channels[label] = [(chan, round(z_scores[chan], 2)) for chan in outliers.index]
 
-    # Salvataggio del plot swarm+pointplot
+    # Save the combined swarm and point plot.
     out_path = os.path.join(experiment_dir, subPath, f'{VAR}_{saveNote}.png')
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
 
-    # KDE plot sui canali seed (o tutti se seedChans mancante)
+    # Estimate densities for the seed channels, or all channels if seedChans is missing.
     df_slopes_seed = df_slopes[df_slopes["chan"].isin(json_data['seedChans'])] if json_data else df_slopes
     timeMaskLabels = df_slopes['id_twindow'].unique()
     groups = [df_slopes_seed[df_slopes_seed['id_twindow'] == label][VAR] for label in timeMaskLabels]
@@ -10128,7 +9988,7 @@ def computeSlopesPlot_v2(df_slopes,
 
     p_text = "p<0.05" if p_value < 0.05 else "p=ns"
     seed_list = json_data["seedChans"] if json_data and "seedChans" in json_data else "ALL"
-    plt.title(f'{saveNote} - N° Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n seedChans={seed_list}')
+    plt.title(f'{saveNote} - Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n Seed channels={seed_list}')
 
     histo_path = os.path.join(experiment_dir, subPath, f'histo_{VAR}_{saveNote}.png')
     plt.savefig(histo_path, dpi=300, bbox_inches='tight')
@@ -10145,7 +10005,7 @@ def computeSlopesPlot(df_slopes,
     ntrial = df_slopes['id_trial'].nunique()
     timeMaskLabels = ['preOffset', 'offset', 'postOffset']
 
-    # Calcolo ANOVA per ogni time window
+    # Run ANOVA separately for each time window.
     anova_results = []
     for time_window in timeMaskLabels:
         df_time_window = df_slopes[df_slopes["id_twindow"] == time_window]
@@ -10153,21 +10013,21 @@ def computeSlopesPlot(df_slopes,
         anova_stat, anova_p = scipy.stats.f_oneway(*channel_groups)
         anova_results.append({"Time Window": time_window, "Statistic": anova_stat, "p-value": anova_p})
 
-    # Convertire in DataFrame
+    # Convert to a DataFrame.
     df_anova_results = pd.DataFrame(anova_results)
 
-    # Plot dei pointplot per ogni timeMaskLabel con ANOVA p-value nei titoli
+    # Plot the slope distribution for each time window.
     fig, ax = plt.subplots(1, 3, figsize=(15, 19), sharex=sharex, sharey=True)
-    fig.suptitle(f'{saveNote} - N° Trials: {ntrial}')
+    fig.suptitle(f'{saveNote} - Trials: {ntrial}')
 
     for idx, label in enumerate(timeMaskLabels):
         data_subset = df_slopes[df_slopes['id_twindow'] == label]
     
-        # Calcola media e deviazione standard
+        # Calculate the mean and standard deviation.
         mean_val = data_subset[VAR].mean()
         std_val = data_subset[VAR].std()
         
-        # Determina se ci sono valori oltre 3 sigma
+        # Check for values beyond the threshold.
         #has_outliers = any(abs(data_subset[VAR] - mean_val) > threshold * std_val)
         title_color = "black" #red" if has_outliers else "black"
         ax[idx].axvline(0, linewidth=10, alpha=0.25, c='g')
@@ -10175,13 +10035,13 @@ def computeSlopesPlot(df_slopes,
         ax[idx].axvline(x=-json_data['detrend_slopeThr'], alpha=0.25, linewidth=10, c='r')
         ax[idx].axvline(x=json_data['detrend_slopeThr'], alpha=0.25, linewidth=10, c='r')
         
-        # Crea il pointplot
+        # Add a layer to the distribution plot.
         sns.swarmplot(
             data=data_subset,
             x=VAR, y='chan', ax=ax[idx], color='black', alpha=0.1, #errorbar='se'
         )
 
-        # Crea il pointplot
+        # Add a layer to the distribution plot.
         sns.pointplot(
             data=data_subset,
             estimator=np.mean,
@@ -10196,11 +10056,11 @@ def computeSlopesPlot(df_slopes,
         data_subset.to_csv(out_path, index=False)
 
 
-    # Salvataggio del primo plot
+    # Save the first plot.
     fig.savefig(f'{experiment_dir}\\{subPath}\\{VAR}_{saveNote}.png')
     plt.close(fig)
 
-    # Seleziona la variabile di interesse
+    # Select the variable to plot.
     VAR = 'Zslope' if zvalue else 'slope'
     timeMaskLabels = df_slopes['id_twindow'].unique()
     plt.figure(figsize=(8, 5))
@@ -10213,7 +10073,7 @@ def computeSlopesPlot(df_slopes,
     plt.ylim(0, 0.75)
     #plt.title(f"ANOVA: F={anova_stat:.3f}, p={p_value:.3e} \n {json_data['seedChans']}") #\n {multimodal_text}")
     p_text = "p<0.05" if p_value < 0.05 else "p=ns"
-    plt.title(f'{saveNote} - N° Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n seedChans={json_data['seedChans']}')
+    plt.title(f'{saveNote} - Trials: {ntrial} \n ANOVA: F={anova_stat:.3f}, p={p_value:.3f} \n Seed channels={json_data['seedChans']}')
     plt.savefig(f'{experiment_dir}\\{subPath}\\histo_{VAR}_{saveNote}.png', dpi=300, bbox_inches='tight')
     plt.close()
 
@@ -10369,7 +10229,7 @@ def generate_noise_from_distribution(
         )
 
     raise ValueError(
-        f"Modello non supportato: {model}"
+        f"Unsupported model: {model}"
     ) 
 
 def generate_noise_from_distribution_old01082026(time_series, model='Gaussian', n_samples=1000):
@@ -10483,8 +10343,8 @@ def computeDetrend_v6(EPOCHS,
                         detrendMode='single',
                         doDetrendOnlyOffsetChans=True,
                      ):
-    # CHECK CONSTRAINT START OFFSET 0 or MIN OFFSET TIMEMASK
-    # CHECK OTPIMIZATION ACROSS METHODS POLY
+    # Check whether the offset constraint should start at zero or at the mask boundary.
+    # Check optimization across polynomial methods.
     
     from scipy.optimize import curve_fit
     import numpy as np
@@ -10539,7 +10399,7 @@ def computeDetrend_v6(EPOCHS,
         a = (y0 - c) * np.power(x0, b)
         return a * np.power(x, -b) + c
 
-    # === MODELLI BASE con parametri diretti (tau_rise, tau_decay) ===
+    # Base models with explicit tau_rise and tau_decay parameters.
     def alpha_func(x, A, tau, c):
         return A * x * np.exp(-x / tau) + c
     def exp_func_single_rise(x, a, tau, c):
@@ -10564,7 +10424,7 @@ def computeDetrend_v6(EPOCHS,
         decay = B_d * np.exp(-x / tau_decay1) + (1 - B_d) * np.exp(-x / tau_decay2)
         return A * rise * decay + c
     
-    # === MODELLI VINCOLATI ===
+    # Constrained models.
     # constrained to first element
     def alpha_func_constrained(x, tau, x0, y0):
         A = (y0 / x0) * np.exp(x0 / tau)
@@ -10628,7 +10488,7 @@ def computeDetrend_v6(EPOCHS,
         decay = B_d * np.exp(-x / tau_decay1) + (1 - B_d) * np.exp(-x / tau_decay2)
         return A * rise * decay + c
     
-    # === FIT EXP GENERICO CON OPZIONE VINCOLO ===
+    # Fit an exponential model with an optional constraint.
     def fit_exp_model(x, y, model='singlerise', constrain_start=None):
         x = np.array(x)
         y = np.array(y)
@@ -10644,9 +10504,9 @@ def computeDetrend_v6(EPOCHS,
                 bounds = ([1e-6], [np.inf])
                 popt, _ = curve_fit(func, x, y, p0=p0, bounds=bounds, maxfev=5000)
                 yfit = func(x, *popt)
-                return yfit, [*popt, x0, y0]  # se vuoi salvare anche x0, y0
+                return yfit, [*popt, x0, y0]  # Optionally retain x0 and y0.
             else:
-                # fallback: libera
+                # Fall back to an unconstrained fit.
                 p0 = [0, 0.01, np.min(y)]
                 bounds = ([-np.inf, 1e-6, -np.inf], [np.inf, np.inf, np.inf])
                 popt, _ = curve_fit(alpha_func, x, y, p0=p0, bounds=bounds, maxfev=5000)
@@ -10758,7 +10618,7 @@ def computeDetrend_v6(EPOCHS,
                 print(f"[DEBUG] p0 = {p0}")
                 print(f"[DEBUG] bounds = {bounds}")
                 print("[INFO] Falling back to biexp model.")
-                # Fallback automatico a biexp
+                # Fall back to the biexponential model.
                 try:
                     if constrain_start:
                         x0, y0 = constrain_start
@@ -10804,7 +10664,7 @@ def computeDetrend_v6(EPOCHS,
                 print(f"[DEBUG] p0 = {p0}")
                 print(f"[DEBUG] bounds = {bounds}")
                 print("[INFO] Falling back to biexp model.")
-                # Fallback automatico al modello biexp
+                # Fall back to the biexponential model.
                 try:
                     if constrain_start:
                         x0, y0 = constrain_start
@@ -10850,7 +10710,7 @@ def computeDetrend_v6(EPOCHS,
                 print(f"[DEBUG] p0 = {p0}")
                 print(f"[DEBUG] bounds = {bounds}")
                 print("[INFO] Falling back to biexp model.")
-                # Fallback automatico al modello biexp
+                # Fall back to the biexponential model.
                 try:
                     if constrain_start:
                         x0, y0 = constrain_start
@@ -10919,7 +10779,7 @@ def computeDetrend_v6(EPOCHS,
             doDetrendOnlyOffsetChans
             and chan not in offsetChans
         ):
-            continue  # salta questo canale, mantiene i dati originali
+            continue  # Skip this channel and preserve the original samples.
     
         id_chan=int(
             np.where(
@@ -10963,7 +10823,7 @@ def computeDetrend_v6(EPOCHS,
             assert len(timeMask[1]) == len(times)
             assert len(timeMask[2]) == len(times)
             """
-            # --- PRE OFFSET detrending (segmento centrale: timeMask[0]) ---
+            # Detrend the pre-offset segment (timeMask[0]).
             poly_coeffs_A = np.polyfit(times[timeMask[0]], tep[timeMask[0]].flatten(), json_data['detrend_polOrder_preOffset'])
             trend_line_A = np.polyval(poly_coeffs_A, times[timeMask[0]])
             tepA = tep[timeMask[0]].squeeze() - trend_line_A
@@ -10978,7 +10838,7 @@ def computeDetrend_v6(EPOCHS,
                 x_fit = times[timeMask_ext]
                 y_fit = tep[timeMask_ext].flatten()
                 if typeOffsetRise == 'nowind_poly':
-                    # === Ordine ottimale come sqrt(round) dell'ordine lagrange ===
+                    # Estimate the order from the square root of the Lagrange order before the fixed override.
                     n_fit = len(x_fit)
                     order_lagrange = n_fit - 1
                     order_guess = int(np.round(np.sqrt(order_lagrange)))
@@ -10997,7 +10857,7 @@ def computeDetrend_v6(EPOCHS,
                         trend_line_B = poly_func(x_fit, *best_coeffs)
                         popt_B = best_order
                 else:
-                    # === Modelli esponenziali, alpha, biexp, ecc. ===
+                    # Exponential, alpha and biexponential models.
                     trend_line_B, popt_B = fit_exp_model(
                         x_fit,
                         y_fit,
@@ -11017,8 +10877,8 @@ def computeDetrend_v6(EPOCHS,
                 mse_list.append(mseA + mseB + mseC)
                 # 16102025
                 #tep_agg = np.concatenate((tepA, tepB, tepC), axis=0)
-                # === dopo aver calcolato tepA, tepB, tepC ===
-                # Costruisco un vettore full-length (stessa lunghezza di tep / EPOCHS.times)
+                # Reassemble the three fitted segments.
+                # Preserve the time axis and original number of samples.
                 tep_agg = tep.flatten().copy()
                 tep_agg[timeMask[0]] = tepA
                 tep_agg[timeMask[1]] = tepB
@@ -11051,7 +10911,7 @@ def computeDetrend_v6(EPOCHS,
                     experiment_dir=experiment_dir,
                     PROB=PROB
                 )
-                continue  # Salta post-processing standard
+                continue  # Skip the standard postprocessing step.
             
             # --- WIND FIT ---
             n_offset = len(times[timeMask[1]])
@@ -11059,7 +10919,7 @@ def computeDetrend_v6(EPOCHS,
             y_offset = tep[timeMask[1]].flatten()
             if isinstance(typeOffsetRise, str):
                 typeOffsetRise_lower = typeOffsetRise.lower()
-            # -- parsing per wind_poly_xx --
+            # Parse the polynomial order from wind_poly_xx.
             if typeOffsetRise_lower.startswith("wind_poly_"):
                 suffix = typeOffsetRise_lower.split('_')[-1]
                 if suffix == "lagrange":
@@ -11120,7 +10980,7 @@ def computeDetrend_v6(EPOCHS,
                     OPTPARS_B = order_poly_offset
             
                 else:
-                    raise ValueError(f"❌ Suffix '{suffix}' in '{typeOffsetRise}' non riconosciuto.")
+                    raise ValueError(f"❌ Suffix '{suffix}' in '{typeOffsetRise}' is not recognized.")
             elif typeOffsetRise_lower == 'wind_spline':
                 from scipy.interpolate import UnivariateSpline
                 spline = UnivariateSpline(x_offset, y_offset, s=1e-14)
@@ -11155,7 +11015,7 @@ def computeDetrend_v6(EPOCHS,
                     max_order_offset_list.append([chan, epoch_idx, f"fallback_lagrange({order_poly_offset})"])
                     OPTPARS_B = order_poly_offset
             else:
-                raise ValueError(f"typeOffset '{typeOffsetRise}' non riconosciuto.")
+                raise ValueError(f"typeOffset '{typeOffsetRise}' is not recognized.")
 
             # --- POST OFFSET detrending (segment: timeMask[2]) ---
             # exp power law
@@ -11171,7 +11031,7 @@ def computeDetrend_v6(EPOCHS,
                     )
                     model_used = typeOffsetDecay
                 except Exception as e:
-                    print(f"[⚠️] Errore nel fit '{typeOffsetDecay}' su {chan}, epoca {epoch_idx}: {e} – fallback su 'single'")
+                    print(f"[⚠️] Fit failed for '{typeOffsetDecay}' on {chan}, epoch {epoch_idx}: {e} – falling back to 'single'")
                     trend_line_C, popt_C = fit_exp_model(
                         times[timeMask[2]],
                         tep[timeMask[2]].flatten(),
@@ -11183,7 +11043,7 @@ def computeDetrend_v6(EPOCHS,
                 tepC = tep[timeMask[2]].squeeze() - trend_line_C
                 mseC = np.mean((tep[timeMask[2]].squeeze() - trend_line_C) ** 2)
                 
-            # --- POST OFFSET DECAY detrending con wind_poly_* ---
+            # Detrend the post-offset decay using wind_poly_*.
             if isinstance(typeOffsetDecay, str) and typeOffsetDecay.lower().startswith('wind_poly_'):
                 suffix_decay = typeOffsetDecay.lower().split('_')[-1]
                 maskPostOffset = timeMask[2]
@@ -11243,7 +11103,7 @@ def computeDetrend_v6(EPOCHS,
                         mseC = np.mean(tepC ** 2)
                     OPTPARS_C = order_poly_decay
                 else:
-                    raise ValueError(f"❌ Suffix '{suffix_decay}' in '{typeOffsetDecay}' non riconosciuto.")
+                    raise ValueError(f"❌ Suffix '{suffix_decay}' in '{typeOffsetDecay}' is not recognized.")
 
             # spline
             if typeOffsetDecay == 'wind_spline':
@@ -11252,12 +11112,12 @@ def computeDetrend_v6(EPOCHS,
                 x_post = times[mask_post]
                 y_post = tep[mask_post].flatten()
                 if fitConstraint:
-                    # Trova punto iniziale per vincolo
+                    # Find the constraint point.
                     end_idx = np.where(timeMask[1])[0][-1]
                     x0 = times[end_idx]
                     y0 = tep[end_idx][0] if tep.ndim == 2 else tep[end_idx]
-                    # Shift y così che passi da y0 in x0
-                    y_shift = y_post - (y_post[0] - y0)  # forza partenza da y0
+                    # Shift the response to start at y0.
+                    y_shift = y_post - (y_post[0] - y0)  # Align the first sample.
                     spline = UnivariateSpline(x_post, y_shift, s=1e-14)
                 else:
                     spline = UnivariateSpline(x_post, y_post, s=1e-14)
@@ -11292,8 +11152,8 @@ def computeDetrend_v6(EPOCHS,
             mse_list.append(mseA + mseB + mseC)
             # 16102025
             #tep_agg = np.concatenate((tepA, tepB, tepC), axis=0)
-            # === dopo aver calcolato tepA, tepB, tepC ===
-            # Costruisco un vettore full-length (stessa lunghezza di tep / EPOCHS.times)
+            # Reassemble the three fitted segments.
+            # Preserve the time axis and original number of samples.
             tep_agg = tep.flatten().copy()
             tep_agg[timeMask[0]] = tepA
             tep_agg[timeMask[1]] = tepB
@@ -11345,7 +11205,7 @@ def computeDetrend_v6(EPOCHS,
     )
     tabStat_path = os.path.join(experiment_dir, '3.detrend', f'tabStatDetrend_{typeOffsetDecay}.csv')
     df_tabStat.to_csv(tabStat_path, index=False)
-    print(f"[INFO] Salvato tabStat in: {tabStat_path}")
+    print(f"[INFO] Saved tabStat to: {tabStat_path}")
 
     return EPOCHS_DETRENDED, MSE, max_order_offset_list
 
@@ -11375,11 +11235,11 @@ def plot_detrend_example_v3(sub,
     min_offset_time = times[timeMask[1]].min()
     max_offset_time = times[timeMask[1]].max()
     title = (
-        f'{sub} | {chan} | epoch={epoch_idx} \n fitConstrain={fitConstraint} \n '
+        f'{sub} | {chan} | epoch={epoch_idx} \n Constrained fit={fitConstraint} \n '
 #        f'orderPre={orderPreOffset} | orderArt={orderOffset} | orderPost={orderPostOffset_temp}\n'
         f'Min Offset Time: {min_offset_time:.4f} | Max Offset Time: {max_offset_time:.4f} \n'
-        f'typeOffsetRise={typeOffsetRise} with pars={OPTPARS_B} \n'
-        f'typeOffsetDecay={typeOffsetDecay} with pars={OPTPARS_C} \n'     
+        f'Rise model={typeOffsetRise}, parameters={OPTPARS_B} \n'
+        f'Decay model={typeOffsetDecay}, parameters={OPTPARS_C} \n'
     )
     filename = f'{sub}_{chan}_{epoch_idx}_{fitConstraint}.png'
 
@@ -11387,28 +11247,28 @@ def plot_detrend_example_v3(sub,
 
     # First subplot: full fit
     ax[0].plot(times, TEP, 'k', label='Original', marker='+')
-    ax[0].plot(times[timeMask[0]], trend_line_A, c='b', label='fit prestimulus', alpha=0.5, linewidth=4)
-    ax[0].plot(times[timeMask[1]], trend_line_B, c='orange', label='fit artifacts', alpha=0.5, linewidth=4)
-    ax[0].plot(times[timeMask[2]], trend_line_C, c='g', label='fit poststimulus', alpha=.5, linewidth=4)
+    ax[0].plot(times[timeMask[0]], trend_line_A, c='b', label='Prestimulus fit', alpha=0.5, linewidth=4)
+    ax[0].plot(times[timeMask[1]], trend_line_B, c='orange', label='Artifact fit', alpha=0.5, linewidth=4)
+    ax[0].plot(times[timeMask[2]], trend_line_C, c='g', label='Poststimulus fit', alpha=.5, linewidth=4)
     ax[0].set_title('Fit')
 
     # Second subplot: detrended
     ax[1].plot(times, tep_agg, c='r', marker='+')
-    ax[1].set_title('TEP Detrended')
+    ax[1].set_title('Detrended TEP')
 
     if len(ax) > 2:
         # Third subplot: artifact zoom
         ax[2].plot(times[timeMask[1]], TEP[timeMask[1]], 'k+', label='Original')
-        ax[2].plot(times[timeMask[1]], trend_line_B, 'orange', linewidth=3, label='Exp Fit')
+        ax[2].plot(times[timeMask[1]], trend_line_B, 'orange', linewidth=3, label='Model fit')
         ax[2].axvline(0)
-        ax[2].set_title('Artifact Window Focus')
+        ax[2].set_title('Artifact window')
         ax[2].legend()
 
         # Fourth subplot: prestimulus zoom
         ax[3].plot(times[timeMask[0]], TEP[timeMask[0]], 'k+', label='Original')
-        ax[3].plot(times[timeMask[0]], trend_line_A, 'orange', linewidth=3, label='Exp Fit')
+        ax[3].plot(times[timeMask[0]], trend_line_A, 'orange', linewidth=3, label='Model fit')
         ax[3].axvline(0)
-        ax[3].set_title('Prestimulus Window Focus')
+        ax[3].set_title('Prestimulus window')
         ax[3].legend()
 
     ax[0].legend(loc='upper left', bbox_to_anchor=(-0.65 if len(ax) > 2 else -1, 1), borderaxespad=0.)
@@ -11440,7 +11300,7 @@ def plot_detrend_example(sub, chan, epoch_idx, times, TEP, trend_line_A, trend_l
     # Common title logic
     if detrendMode == 'poly':
         title = (
-            f'{sub} | {chan} | epoch={epoch_idx} \n fitConstrain={fitConstraint} \n '
+            f'{sub} | {chan} | epoch={epoch_idx} \n Constrained fit={fitConstraint} \n '
             f'orderPre={orderPreOffset} | orderArt={orderOffset} | orderPost={orderPostOffset_temp}\n'
             f'Min Offset Time: {min_offset_time:.4f} | Max Offset Time: {max_offset_time:.4f}'
         )
@@ -11449,7 +11309,7 @@ def plot_detrend_example(sub, chan, epoch_idx, times, TEP, trend_line_A, trend_l
     if detrendMode in ['singleDecay', 'doubleDecay']:
         """
         title = (
-            f'{sub} | {chan} | epoch={epoch_idx} \n fitConstrain={fitConstraint} \n '
+            f'{sub} | {chan} | epoch={epoch_idx} \n Constrained fit={fitConstraint} \n '
             f'orderPre={orderPreOffset} | Art exp={orderOffset} with pars={popt_B}\n if popt_C != None else noExp but Lagrange with order={orderOffset}\n'
             f'Min Offset Time: {min_offset_time:.4f} | Max Offset Time: {max_offset_time:.4f} \n '
             f'postArt exp={detrendMode} with pars={popt_C}'
@@ -11464,7 +11324,7 @@ def plot_detrend_example(sub, chan, epoch_idx, times, TEP, trend_line_A, trend_l
         
         title = (
             f'{sub} | {chan} | epoch={epoch_idx} \n'
-            f'fitConstrain={fitConstraint} \n'
+            f'Constrained fit={fitConstraint} \n'
             f'orderPre={orderPreOffset} | {exp_info}'
             f'Min Offset Time: {min_offset_time:.4f} | Max Offset Time: {max_offset_time:.4f} \n'
             f'{postart_info}'
@@ -11475,28 +11335,28 @@ def plot_detrend_example(sub, chan, epoch_idx, times, TEP, trend_line_A, trend_l
 
     # First subplot: full fit
     ax[0].plot(times, TEP, 'k', label='Original', marker='+')
-    ax[0].plot(times[timeMask[0]], trend_line_A, c='b', label='fit prestimulus', alpha=0.5, linewidth=4)
-    ax[0].plot(times[timeMask[1]], trend_line_B, c='orange', label='fit artifacts', alpha=0.5, linewidth=4)
-    ax[0].plot(times[timeMask[2]], trend_line_C, c='g', label='fit poststimulus', alpha=.5, linewidth=4)
+    ax[0].plot(times[timeMask[0]], trend_line_A, c='b', label='Prestimulus fit', alpha=0.5, linewidth=4)
+    ax[0].plot(times[timeMask[1]], trend_line_B, c='orange', label='Artifact fit', alpha=0.5, linewidth=4)
+    ax[0].plot(times[timeMask[2]], trend_line_C, c='g', label='Poststimulus fit', alpha=.5, linewidth=4)
     ax[0].set_title('Fit')
 
     # Second subplot: detrended
     ax[1].plot(times, tep_agg, c='r', marker='+')
-    ax[1].set_title('TEP Detrended')
+    ax[1].set_title('Detrended TEP')
 
     if len(ax) > 2:
         # Third subplot: artifact zoom
         ax[2].plot(times[timeMask[1]], TEP[timeMask[1]], 'k+', label='Original')
-        ax[2].plot(times[timeMask[1]], trend_line_B, 'orange', linewidth=3, label='Exp Fit')
+        ax[2].plot(times[timeMask[1]], trend_line_B, 'orange', linewidth=3, label='Model fit')
         ax[2].axvline(0)
-        ax[2].set_title('Artifact Window Focus')
+        ax[2].set_title('Artifact window')
         ax[2].legend()
 
         # Fourth subplot: prestimulus zoom
         ax[3].plot(times[timeMask[0]], TEP[timeMask[0]], 'k+', label='Original')
-        ax[3].plot(times[timeMask[0]], trend_line_A, 'orange', linewidth=3, label='Exp Fit')
+        ax[3].plot(times[timeMask[0]], trend_line_A, 'orange', linewidth=3, label='Model fit')
         ax[3].axvline(0)
-        ax[3].set_title('Prestimulus Window Focus')
+        ax[3].set_title('Prestimulus window')
         ax[3].legend()
 
     ax[0].legend(loc='upper left', bbox_to_anchor=(-0.65 if len(ax) > 2 else -1, 1), borderaxespad=0.)
@@ -11512,14 +11372,14 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 def plot_tabStat(df_tabStat, experiment_dir):
-    # Crea la cartella per i plot
+    # Create the output folder for the plots.
     output_dir = os.path.join(experiment_dir, '3.detrend', 'statDetrend')
     os.makedirs(output_dir, exist_ok=True)
 
-    # Assicurati che la colonna totale esista
+    # Compute total MSE from the three segments.
     df_tabStat['MSE_total'] = df_tabStat[['mseA', 'mseB', 'mseC']].sum(axis=1)
 
-    # --- 1. Boxplot per segmento ---
+    # Box plot by segment.
     df_melted = df_tabStat.melt(
         id_vars=['chan', 'epoch_idx'],
         value_vars=['mseA', 'mseB', 'mseC'],
@@ -11528,47 +11388,47 @@ def plot_tabStat(df_tabStat, experiment_dir):
     )
     plt.figure(figsize=(8, 6))
     sns.boxplot(data=df_melted, x='Segment', y='MSE')
-    plt.title('Distribuzione MSE per segmento')
+    plt.title('MSE distribution by segment')
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, 'boxplot_MSE_per_segment.png'), dpi=300)
     plt.close()
 
-    # --- 2. Heatmap MSE totale ---
+    # Heatmap of total MSE.
     pivot = df_tabStat.pivot(index='chan', columns='epoch_idx', values='MSE_total')
     plt.figure(figsize=(12, 6))
     sns.heatmap(pivot, cmap='viridis')
-    plt.title('Heatmap MSE totale per canale ed epoca')
+    plt.title('Total MSE by channel and epoch')
     plt.xlabel('Epoch')
-    plt.ylabel('Canale')
+    plt.ylabel('Channel')
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, 'heatmap_MSE_total.png'), dpi=300)
     plt.close()
 
-    # --- 3. Line plot per epoca ---
+    # Line plot across epochs.
     plt.figure(figsize=(10, 5))
     for chan in df_tabStat['chan'].unique():
         df_chan = df_tabStat[df_tabStat['chan'] == chan]
         plt.plot(df_chan['epoch_idx'], df_chan['MSE_total'], label=chan)
-    plt.title('MSE totale per epoca per canale')
+    plt.title('Total MSE across epochs by channel')
     plt.xlabel('Epoch')
-    plt.ylabel('MSE totale')
+    plt.ylabel('Total MSE')
     plt.legend(loc='upper right', bbox_to_anchor=(1.15, 1))
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, 'lineplot_MSE_total_per_epoch.png'), dpi=300)
     plt.close()
 
-    # --- 4. Barplot per canale ---
+    # Bar plot by channel.
     df_grouped = df_tabStat.groupby('chan')['MSE_total'].mean().reset_index()
     plt.figure(figsize=(10, 5))
     sns.barplot(data=df_grouped, x='chan', y='MSE_total')
-    plt.title('MSE medio per canale')
-    plt.ylabel('MSE totale (media su epoche)')
+    plt.title('Mean MSE by channel')
+    plt.ylabel('Mean total MSE across epochs')
     plt.xticks(rotation=45)
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, 'barplot_MSE_per_channel.png'), dpi=300)
     plt.close()
 
-    print(f"[INFO] Plot salvati in: {output_dir}")
+    print(f"[INFO] Plots saved to: {output_dir}")
 
 
 def apply_offset_correction(
@@ -11761,8 +11621,8 @@ def apply_offset_correction(
 
     else:
         raise ValueError(
-            f"Metodo di correzione offset "
-            f"non riconosciuto: {correctMode}"
+            f"Offset correction method "
+            f"is not recognized: {correctMode}"
         )
 
     tep_agg[
@@ -11934,17 +11794,17 @@ def plot_slope_resonances(PSTATS, PSTATS2, saveNote='pol_degree_estimate', subPa
     offset_params_dfs = []
     
     for entry in PSTATS:
-        integer_value = entry[0]  # Numero intero (grado del polinomio)
-        #offset_data = entry[1]    # Offset con p-values
-        df_data = entry[2]        # DataFrame con dati EEG
-        mse_value = entry[3]      # Valore MSE
+        integer_value = entry[0]  # Integer polynomial degree.
+        # offset_data = entry[1]    # Offset estimates with p-values.
+        df_data = entry[2]        # EEG DataFrame.
+        mse_value = entry[3]      # Mean squared error.
         
-        # Creazione del DataFrame dei parametri neurali
+        # Create a DataFrame for the neural parameters.
         df_neural = df_data.copy()
         df_neural['pol_degree'] = integer_value
         neural_params_dfs.append(df_neural)
         
-        # Creazione del DataFrame dei parametri di offset
+        # Create a DataFrame for the offset parameters.
         #df_offset = pd.DataFrame(offset_data, columns=['offset_type', 'p_value'])
         #df_offset['pol_degree'] = integer_value
         #df_offset['mse'] = mse_value
@@ -11974,7 +11834,7 @@ def plot_slope_resonances(PSTATS, PSTATS2, saveNote='pol_degree_estimate', subPa
     plt.savefig(f'{experiment_dir}\\{subPath}\\{saveNote}_resonances.png', dpi=300, bbox_inches='tight')
     plt.close(fig2)
 
-    # F and p da PSTATS2
+    # F statistics and p-values from PSTATS2.
     df = pd.DataFrame(PSTATS2, columns=['Polynomial Degree', 'Stats'])
     df = df.join(pd.json_normalize(df['Stats'])).drop(columns=['Stats'])
     pol_degree_min_F = df['Polynomial Degree'][np.argmin(df['F'])]
@@ -12027,102 +11887,107 @@ def init_notes(json_data,experiment_dir,sub,pipeline="TEP"):
     notes_path.parent.mkdir(parents=True,exist_ok=True)
 
     parameter_descriptions={
-        "date":"Identificativo temporale assegnato all’analisi.",
-        "start_time":"Timestamp numerico usato per calcolare la durata totale della pipeline.",
-        "analysis_id":"Identificativo univoco dell’analisi.",
-        "eeg_type":"Tipo di registrazione analizzata. Per questa pipeline è normalmente tep.",
-        "subject":"Identificativo del soggetto.",
-        "mainDir":"Directory principale contenente i dati del soggetto.",
-        "experiment_dir":"Directory specifica in cui vengono salvati i risultati dell’analisi.",
-        "sourceData":"Dataset o centro di provenienza dei dati.",
-        "dataType":"Formato del file EEG caricato, per esempio ASCII o VHDR.",
-        "emispheric_stimulation":"Emisfero o lato della stimolazione TMS.",
-        "seedChans":"Canali EEG usati come regione di interesse per alcune feature TEP.",
+        "date":"Timestamp assigned to the analysis.",
+        "start_time":"Numeric start time used to calculate the total pipeline duration.",
+        "analysis_id":"Unique analysis identifier.",
+        "eeg_type":"Recording type, usually tep in this pipeline.",
+        "subject":"Participant identifier.",
+        "mainDir":"Parent directory for analysis outputs and the default base for input recordings.",
+        "experiment_dir":"Directory containing the results of this analysis.",
+        "sourceData":"Dataset or acquisition site.",
+        "dataType":"Recording format, such as ASCII or VHDR.",
+        "emispheric_stimulation":"Hemisphere receiving TMS.",
+        "seedChans":"EEG channels used for the TEP region of interest (ROI).",
+        "seedChans_requested":"Channels assigned to the selected stimulation side.",
+        "seedChans_bad":"ROI channels excluded because they were marked as bad, even after interpolation.",
+        "seedChans_missing":"Requested ROI channels absent from the EEG recording.",
 
-        "r_sfreq":"Frequenza di ricampionamento usata nelle fasi intermedie della pipeline.",
-        "sfreq":"Frequenza di campionamento originale del segnale.",
-        "l_freq":"Frequenza minima del filtro passa-banda.",
-        "h_freq":"Frequenza massima del filtro finale.",
-        "broad_band_h_freq":"Frequenza massima del filtro preliminare broad-band.",
-        "powerline_freq":"Frequenza fondamentale della rete elettrica rimossa tramite notch filter.",
-        "do_filter_and_plot_raw":"Attiva il filtraggio del Raw e il salvataggio dei relativi grafici PSD.",
+        "r_sfreq":"Sampling frequency in Hz after intermediate resampling.",
+        "sfreq":"Original sampling frequency in Hz.",
+        "l_freq":"Lower bandpass cutoff in Hz.",
+        "h_freq":"Upper cutoff of the final filter in Hz.",
+        "trial_preview_h_freq":"Upper cutoff for manual trial review only, 250 Hz by default or 45 Hz.",
+        "trial_preview":"Display passband, time limits, sampling frequency and original trial IDs shown for review.",
+        "broad_band_h_freq":"Upper cutoff of the preliminary broadband filter in Hz.",
+        "powerline_freq":"Fundamental mains frequency in Hz removed by the notch filter.",
+        "do_filter_and_plot_raw":"Filter the raw recording and save the corresponding power spectral density plots.",
 
-        "do_pulseArtifactRej":"Attiva la rimozione o sostituzione dell’artefatto immediato da impulso TMS.",
-        "pulse_artifact_rej_timewindow_min":"Inizio, in secondi, della finestra contenente l’artefatto TMS.",
-        "pulse_artifact_rej_timewindow_max":"Fine, in secondi, della finestra contenente l’artefatto TMS.",
-        "pulse_artifact_rej_smoothingvalue":"Ampiezza della finestra usata per raccordare i bordi della correzione dell’impulso.",
+        "do_pulseArtifactRej":"Remove or replace the immediate TMS pulse artifact.",
+        "pulse_artifact_rej_timewindow_min":"Start of the TMS pulse artifact window in seconds.",
+        "pulse_artifact_rej_timewindow_max":"End of the TMS pulse artifact window in seconds.",
+        "pulse_artifact_rej_smoothingvalue":"Window width used to smooth the edges of the corrected pulse segment.",
 
-        "do_clean_trials_channels":"Attiva il rilevamento e la gestione di trial e canali artefattuali.",
-        "do_chan_trials_selection_automatic":"Se True usa il rilevamento automatico; se False apre la selezione manuale.",
-        "bad_trials":"Indici dei trial esclusi dall’analisi.",
-        "bad_channels":"Canali marcati come artefattuali.",
-        "channels_marked_bad":"Canali mantenuti nell’oggetto ma marcati come bad.",
-        "channels_dropped":"Canali fisicamente eliminati dall’oggetto.",
-        "channel_rejection_policy":"Strategia adottata per la gestione dei canali bad.",
+        "do_clean_trials_channels":"Identify and handle trials and channels affected by artifacts.",
+        "do_chan_trials_selection_automatic":"Use automatic detection when enabled. Otherwise review trials manually or reuse saved decisions.",
+        "bad_trials":"Zero-based indices of rejected trials in the original event list.",
+        "bad_channels":"Names of channels marked as bad.",
+        "channels_marked_bad":"Channels that remain in the data object and carry a bad channel flag.",
+        "channels_dropped":"Channels removed from the data object.",
+        "channel_rejection_policy":"Method used to handle bad channels.",
 
-        "do_prepare_epochs":"Attiva la creazione delle epoche TEP finali.",
-        "epochs_timewindow_min":"Inizio dell’epoca rispetto all’impulso TMS, espresso in secondi.",
-        "epochs_timewindow_max":"Fine dell’epoca rispetto all’impulso TMS, espressa in secondi.",
-        "baseline_cor_tmin":"Inizio della finestra usata per la baseline correction.",
-        "baseline_cor_tmax":"Fine della finestra usata per la baseline correction.",
-        "TEP_ID_events":"Origine o identificativo degli eventi usati per costruire le epoche.",
+        "do_prepare_epochs":"Create the final TEP epochs.",
+        "epochs_timewindow_min":"Epoch start in seconds relative to the TMS pulse.",
+        "epochs_timewindow_max":"Epoch end in seconds relative to the TMS pulse.",
+        "baseline_cor_tmin":"Start of the baseline correction window.",
+        "baseline_cor_tmax":"End of the baseline correction window.",
+        "TEP_ID_events":"Source or identifier of events used for epoching.",
 
-        "trials_wise":"Se True il detrending viene applicato separatamente a ogni trial.",
-        "do_detrend":"Attiva il detrending specifico dell’artefatto post-TMS.",
-        "detrend_type":"Nome generale del modello di detrending selezionato.",
-        "detrend_typeOffsetRise":"Modello usato per descrivere la fase iniziale dell’offset.",
-        "detrend_typeOffsetDecay":"Modello usato per descrivere il decadimento dell’offset.",
-        "detrend_fitConstraint":"Indica se il modello è vincolato a un punto iniziale.",
-        "detrend_polOrder_preOffset":"Ordine polinomiale usato nella finestra precedente all’offset.",
-        "detrend_minTimeWindowOffset":"Inizio della finestra di modellizzazione dell’offset.",
-        "detrend_maxTimeWindowOffset":"Limite massimo della finestra di ricerca dell’offset.",
-        "detrendExtremeTechinque":"Criterio usato per identificare l’estremo dell’artefatto.",
-        "detrend_slopeThr":"Soglia usata per identificare canali con pendenza anomala.",
-        "do_detrend_onlyOffsetChans":"Se True applica il detrending solo ai canali identificati come offset.",
-        "detrend_offsetCorrectionType":"Metodo usato per sostituire o correggere i campioni dell’artefatto.",
-        "detrend_offsetOddSamples":"Ampiezza della regione di raccordo intorno all’offset.",
-        "detrend_lag_correction":"Attiva l’eventuale correzione temporale associata alla finestra dell’offset.",
-        "detrend_overall":"Attiva un detrending globale quando il detrending finestrato non viene eseguito.",
-        "detrend_noWindowedOrder":"Ordine del detrending globale non finestrato.",
+        "trials_wise":"Detrend each trial separately when enabled.",
+        "do_detrend":"Detrend the post-TMS artifact.",
+        "detrend_type":"Selected detrending model.",
+        "detrend_typeOffsetRise":"Model for the initial rise of the offset.",
+        "detrend_typeOffsetDecay":"Model for the decay of the offset.",
+        "detrend_fitConstraint":"Whether the fitted model is constrained to an initial point.",
+        "detrend_polOrder_preOffset":"Polynomial order used before the offset.",
+        "detrend_minTimeWindowOffset":"Start of the offset modeling window.",
+        "detrend_maxTimeWindowOffset":"End of the offset search window.",
+        "detrendExtremeTechinque":"Criterion for locating the artifact extremum.",
+        "detrend_slopeThr":"Threshold for detecting channels with abnormal slopes.",
+        "do_detrend_onlyOffsetChans":"Restrict detrending to channels with detected offsets.",
+        "detrend_offsetCorrectionType":"Method for replacing or correcting artifact samples.",
+        "detrend_offsetOddSamples":"Width of the transition region around the offset.",
+        "detrend_lag_correction":"Enable timing correction for the offset window.",
+        "detrend_overall":"Apply global detrending when windowed detrending is disabled.",
+        "detrend_noWindowedOrder":"Polynomial order for global detrending.",
 
-        "do_artifact":"Attiva l’iniezione di un artefatto sintetico per test della pipeline.",
-        "do_artifact_rise":"Costante temporale di salita dell’artefatto sintetico.",
-        "do_artifact_decay":"Costante temporale di decadimento dell’artefatto sintetico.",
-        "do_artifact_gain":"Ampiezza dell’artefatto sintetico.",
-        "do_artifact_chans":"Canali sui quali viene aggiunto l’artefatto sintetico.",
+        "do_artifact":"Add a synthetic artifact for pipeline testing.",
+        "do_artifact_rise":"Rise time constant of the synthetic artifact.",
+        "do_artifact_decay":"Decay time constant of the synthetic artifact.",
+        "do_artifact_gain":"Amplitude of the synthetic artifact.",
+        "do_artifact_chans":"Channels receiving the synthetic artifact.",
 
-        "do_ica":"Attiva la decomposizione ICA.",
-        "do_ica_continuum":"Attiva un’eventuale ICA preliminare sul continuo.",
-        "do_ica_manualCheck":"Attiva la revisione manuale delle componenti ICA.",
-        "do_ica_automaticRej":"Attiva l’esclusione automatica delle componenti tramite ICLabel.",
-        "do_label_prob_threshold":"Probabilità minima ICLabel richiesta per escludere automaticamente una componente.",
-        "do_ica_eigThresh":"Percentile impiegato dal criterio basato sugli autovalori ICA.",
-        "ICA_components_tot":"Numero totale di componenti ICA stimate.",
-        "ICA_excludedComponents":"Componenti ICA escluse definitivamente.",
-        "ICA_includedComponents_tot":"Numero di componenti ICA mantenute.",
-        "ICA_autoExcludedComponents":"Componenti proposte automaticamente per l’esclusione.",
-        "ICA_manualAddedComponents":"Componenti aggiunte manualmente alla lista di esclusione.",
-        "ICA_manualRecoveredComponents":"Componenti inizialmente escluse e successivamente recuperate.",
+        "do_ica":"Enable independent component analysis (ICA).",
+        "do_ica_continuum":"Run preliminary ICA on the continuous signal.",
+        "do_ica_manualCheck":"Open the manual ICA component review.",
+        "do_ica_automaticRej":"Exclude ICA components automatically using ICLabel.",
+        "do_label_prob_threshold":"Minimum ICLabel probability for automatic component exclusion.",
+        "do_ica_eigThresh":"Percentile used to set the eigenvalue threshold for ICA.",
+        "ICA_components_tot":"Total number of estimated ICA components.",
+        "ICA_excludedComponents":"Indices of ICA components excluded from the final reconstruction.",
+        "ICA_includedComponents_tot":"Number of retained ICA components.",
+        "ICA_autoExcludedComponents":"Indices of components suggested for automatic exclusion.",
+        "ICA_manualAddedComponents":"Indices of components manually added to the exclusion list.",
+        "ICA_manualRecoveredComponents":"Indices of initially excluded components restored during review.",
 
-        "rest_features_fmin":"Frequenza minima delle feature spettrali, se usata anche nella pipeline TEP.",
-        "rest_features_fmax":"Frequenza massima delle feature spettrali, se usata anche nella pipeline TEP.",
-        "pcist_baseline_window_ms":"Finestra pre-stimolo usata da PCIst per stimare la dinamica di baseline.",
-        "pcist_response_window_ms":"Finestra post-stimolo usata per calcolare PCIst.",
-        "pcist_baseline_sweep_extra_starts_ms":"Inizi aggiuntivi della baseline nello sweep PCIst TEP, in ms rispetto allo stimolo.",
-        "pcist_k":"Parametro di soglia PCIst che regola il criterio di significatività delle transizioni.",
-        "pcist_min_snr":"Rapporto segnale-rumore minimo richiesto per mantenere una componente.",
-        "pcist_max_var":"Percentuale massima di varianza cumulativa mantenuta nella decomposizione.",
-        "pcist_embed":"Attiva l’embedding temporale previsto dall’implementazione PCIst.",
-        "pcist_n_steps":"Numero di soglie testate durante il calcolo PCIst.",
-        "pcist_baseline_corr":"Attiva la baseline correction interna alla funzione PCIst.",
-        "do_pcist":"Attiva il calcolo della Perturbational Complexity Index state-transition.",
-        "PCIst":"Valore finale PCIst calcolato sul TEP medio.",
-        "PCIst_n_dims":"Numero di componenti SVD significative mantenute da PCIst.",
-        "PCIst_dNST":"Contributo alla complessità di ogni componente SVD.",
+        "rest_features_fmin":"Lower frequency limit for spectral features when used in TEP analysis.",
+        "rest_features_fmax":"Upper frequency limit for spectral features when used in TEP analysis.",
+        "pcist_baseline_window_ms":"Prestimulus window used by PCIst to estimate baseline dynamics, in ms.",
+        "pcist_response_window_ms":"Poststimulus window used to calculate PCIst, in ms.",
+        "pcist_baseline_sweep_extra_starts_ms":"Additional baseline start times for the PCIst sweep, in ms relative to stimulation.",
+        "pcist_k":"Threshold parameter controlling the PCIst transition significance criterion.",
+        "pcist_min_snr":"Minimum signal-to-noise ratio for retaining a component.",
+        "pcist_max_var":"Maximum cumulative percentage of variance retained in the decomposition.",
+        "pcist_embed":"Enable temporal embedding in PCIst.",
+        "pcist_n_steps":"Number of thresholds tested when calculating PCIst.",
+        "pcist_baseline_corr":"Enable baseline correction within PCIst.",
+        "do_pcist":"Compute the state transition perturbational complexity index (PCIst).",
+        "PCIst":"Final PCIst value calculated from the mean TEP.",
+        "PCIst_n_dims":"Number of significant SVD components retained by PCIst.",
+        "PCIst_dNST":"Contribution of each SVD component to complexity.",
 
-        "feature_extraction_dir":"Directory contenente le feature post-ICA.",
-        "feature_extraction_completed":"Indica se l’estrazione delle feature è stata completata.",
-        "feature_extraction_sections":"Elenco delle sezioni di feature effettivamente calcolate."
+        "feature_extraction_dir":"Directory containing features extracted after ICA.",
+        "feature_extraction_completed":"Whether feature extraction finished successfully.",
+        "feature_extraction_sections":"Feature sections computed for this analysis."
     }
 
     with open(notes_path,"w",encoding="utf-8") as file:
@@ -12143,7 +12008,7 @@ def init_notes(json_data,experiment_dir,sub,pipeline="TEP"):
         for key,value in json_data.items():
             description=parameter_descriptions.get(
                 key,
-                "Parametro della pipeline senza descrizione specifica."
+                "No detailed description is available for this pipeline parameter."
             )
             file.write(f"{key}\n")
             file.write(f"  Value: {value}\n")
@@ -12312,7 +12177,7 @@ def compute_tep_fingerprint(
     )
 
     if ntop<1:
-        raise ValueError("ntop deve essere almeno 1.")
+        raise ValueError("ntop must be at least 1.")
 
     if exclude_lateral_channels is None:
         exclude_lateral_channels=json_data.get(
@@ -12354,8 +12219,8 @@ def compute_tep_fingerprint(
 
     if len(allowed_channels)<ntop:
         raise ValueError(
-            f"Canali analizzabili={len(allowed_channels)}, "
-            f"ma ntop={ntop}."
+            f"Available channels={len(allowed_channels)}, "
+            f"but ntop={ntop}."
         )
 
     p1_start=float(p1_window_ms[0])
@@ -12363,12 +12228,12 @@ def compute_tep_fingerprint(
 
     if p1_stop<=p1_start:
         raise ValueError(
-            f"Finestra P1 non valida: {p1_window_ms}"
+            f"Invalid P1 window: {p1_window_ms}"
         )
 
     if times_ms.min()>p1_start or times_ms.max()<p1_stop:
         raise ValueError(
-            f"Finestra P1 {p1_window_ms} ms non contenuta nei dati "
+            f"P1 window {p1_window_ms} ms extends beyond the data range "
             f"[{times_ms.min():.3f},{times_ms.max():.3f}] ms."
         )
 
@@ -12379,8 +12244,8 @@ def compute_tep_fingerprint(
 
     if search_end_ms<=p1_stop:
         raise ValueError(
-            "tep_fingerprint_search_end_ms deve essere "
-            "successivo alla finestra P1."
+            "tep_fingerprint_search_end_ms must be "
+            "later than the end of the P1 window."
         )
 
     p1_mask=(
@@ -12390,7 +12255,7 @@ def compute_tep_fingerprint(
 
     if np.sum(p1_mask)<3:
         raise ValueError(
-            "Numero insufficiente di campioni nella finestra P1."
+            "Too few samples in the P1 window."
         )
 
     min_peak_distance_samples=max(
@@ -12638,8 +12503,8 @@ def compute_tep_fingerprint(
 
     if df_channels.empty:
         raise RuntimeError(
-            "P1, P2 e P3 non sono stati identificati "
-            "in alcun canale."
+            "No channel contained all three peaks "
+            "P1, P2 and P3."
         )
 
     df_channels=df_channels.sort_values(
@@ -12676,8 +12541,8 @@ def compute_tep_fingerprint(
 
     if not ranked_channels:
         raise RuntimeError(
-            "Nessun canale rilevato è presente "
-            "nella matrice di adiacenza."
+            "None of the detected channels appear "
+            "in the adjacency matrix."
         )
 
     seed_channel=ranked_channels[0]
@@ -12715,8 +12580,8 @@ def compute_tep_fingerprint(
 
         if not candidates:
             print(
-                "⚠️ Impossibile espandere il cluster "
-                f"connesso oltre {len(roi_channels)} canali."
+                "⚠️ Cannot expand the connected cluster "
+                f"beyond {len(roi_channels)} channels."
             )
             break
 
@@ -12726,8 +12591,8 @@ def compute_tep_fingerprint(
 
     if len(roi_channels)<ntop:
         print(
-            f"⚠️ ROI selezionata con {len(roi_channels)} "
-            f"canali invece di ntop={ntop}."
+            f"⚠️ The selected ROI has {len(roi_channels)} "
+            f"channels, fewer than the requested {ntop}."
         )
 
     df_channels["ROI_selected"]=(
@@ -12748,7 +12613,7 @@ def compute_tep_fingerprint(
 
     if df_roi.empty:
         raise RuntimeError(
-            "La ROI del fingerprint è vuota."
+            "The fingerprint ROI is empty."
         )
 
     numeric_features=[
@@ -13145,13 +13010,13 @@ def compute_tep_fingerprint(
             sort_keys=True
         )
 
-    print("✅ TEP temporal fingerprint completato")
+    print("✅ TEP temporal fingerprint complete")
     print(f"   Subject: {sub}")
     print(f"   Seed channel: {seed_channel}")
     print(f"   ROI channels: {roi_channels}")
     print(
         f"   ROI size: {len(roi_channels)} / "
-        f"{ntop} richiesta"
+        f"{ntop} requested"
     )
     print(
         f"   LP1: {fingerprint['LP1_ms']:.3f} ms"
@@ -13270,7 +13135,7 @@ def compute_tep_random_trigger_pcist_null(
 
     if n_events<1:
         raise ValueError(
-            "reference_epochs non contiene epoche."
+            "reference_epochs contains no epochs."
         )
 
     start_margin=int(
@@ -13362,8 +13227,8 @@ def compute_tep_random_trigger_pcist_null(
 
     if candidate_samples.size<n_events:
         raise ValueError(
-            "Campioni validi insufficienti per generare "
-            f"{n_events} trigger casuali."
+            "Too few valid samples to generate "
+            f"{n_events} random triggers."
         )
 
     rng=np.random.default_rng(
@@ -13409,8 +13274,8 @@ def compute_tep_random_trigger_pcist_null(
 
         if len(selected)<n_events:
             raise RuntimeError(
-                "Impossibile generare abbastanza trigger casuali "
-                "rispettando la distanza minima."
+                "Cannot generate enough random triggers "
+                "at the required minimum spacing."
             )
 
         return np.sort(
@@ -13546,7 +13411,7 @@ def compute_tep_random_trigger_pcist_null(
 
     if values.size==0:
         raise RuntimeError(
-            "Nessuna replica random-trigger PCIst valida."
+            "No valid random-trigger PCIst replicates."
         )
 
     observed_value=None
@@ -13573,7 +13438,7 @@ def compute_tep_random_trigger_pcist_null(
 
     except Exception as error:
         print(
-            f"⚠️ PCIst osservata non ricalcolata: {error}"
+            f"⚠️ Could not recompute the observed PCIst: {error}"
         )
 
     null_mean=float(
@@ -13809,19 +13674,19 @@ def compute_tep_random_trigger_pcist_null(
     )
 
     print(
-        "✅ TEP random-trigger PCIst null completata"
+        "✅ TEP random-trigger PCIst null analysis complete"
     )
     print(
-        f"   Segnale continuo invariato"
+        f"   Continuous signal unchanged"
     )
     print(
-        f"   Trigger reali esclusi ±{exclusion_ms:.1f} ms"
+        f"   Excluded windows around actual triggers ±{exclusion_ms:.1f} ms"
     )
     print(
-        f"   Eventi per replica: {n_events}"
+        f"   Events per replicate: {n_events}"
     )
     print(
-        f"   Repliche valide: {values.size}"
+        f"   Valid replicates: {values.size}"
     )
     print(
         f"   Null PCIst: {null_mean:.3f} ± {null_std:.3f}"
@@ -13852,7 +13717,7 @@ def _auto_joint_times(evoked,tmin=0.02,tmax=0.30,n_peaks=4,min_distance_ms=20,pi
     times=evo.times
     mask=(times>=tmin)&(times<=tmax)
     if not np.any(mask):
-        raise ValueError("Nessun campione nella finestra richiesta per selezionare i picchi.")
+        raise ValueError("The requested peak selection window contains no samples.")
     data=evo.data[:,mask]
     gfp=np.std(data,axis=0)
     sfreq=float(evo.info["sfreq"])
@@ -14099,7 +13964,7 @@ def save_final_joint_plot(
 
     else:
         raise TypeError(
-            "epochs deve essere mne.Epochs oppure mne.Evoked."
+            "epochs must be an mne.Epochs or mne.Evoked object."
         )
 
     evoked.pick("eeg")
@@ -14134,7 +13999,7 @@ def save_final_joint_plot(
 
     if plot_tmin>=plot_tmax:
         raise ValueError(
-            f"Finestra grafica non valida: "
+            f"Invalid plotting window: "
             f"[{plot_tmin},{plot_tmax}] s."
         )
 
@@ -14174,7 +14039,7 @@ def save_final_joint_plot(
 
         if candidate_times.size==0:
             raise ValueError(
-                "Nessun campione nella finestra di selezione topomap."
+                "The scalp map selection window contains no samples."
             )
 
         gfp=np.std(
@@ -14233,7 +14098,7 @@ def save_final_joint_plot(
 
     if not times:
         raise ValueError(
-            "Nessun tempo valido disponibile per plot_joint."
+            "No valid time points available for plot_joint."
         )
 
     fig=evoked_plot.plot_joint(
@@ -14530,8 +14395,8 @@ def update_pkl_hashes(
 
     else:
         raise TypeError(
-            "postICA_final deve essere "
-            "mne.Epochs oppure mne.Evoked."
+            "postICA_final must be "
+            "mne.Epochs or mne.Evoked."
         )
 
     json_data[
@@ -14568,8 +14433,8 @@ def update_pkl_hashes(
     )
 
     print(
-        f"✅ PKL hashes aggiornati: "
-        f"{len(pkl_hashes)} file"
+        f"✅ Updated PKL hashes: "
+        f"{len(pkl_hashes)} files"
     )
 
     for relative_path,information in pkl_hashes.items():
@@ -14617,7 +14482,7 @@ def saveLoadTestFinal(
 
     if postICA_final is None:
         raise ValueError(
-            "saveLoadTestFinal ha ricevuto postICA_final=None."
+            "saveLoadTestFinal received postICA_final=None."
         )
 
     experiment_dir=Path(
@@ -14667,13 +14532,13 @@ def saveLoadTestFinal(
                 old_joint_path.unlink()
 
                 print(
-                    "🗑️ Vecchio joint plot eliminato:",
+                    "🗑️ Removed previous joint plot:",
                     old_joint_path
                 )
 
         except Exception as error:
             print(
-                "⚠️ Impossibile eliminare il vecchio joint plot:",
+                "⚠️ Could not remove the previous joint plot:",
                 error
             )
 
@@ -14710,7 +14575,7 @@ def saveLoadTestFinal(
         )
 
         print(
-            "⚠️ Impossibile generare il final TEP summary:",
+            "⚠️ Could not generate the final TEP summary:",
             error
         )
 
@@ -14734,7 +14599,7 @@ def saveLoadTestFinal(
         )
 
         print(
-            "⚠️ Impossibile calcolare gli hash dei PKL:",
+            "⚠️ Could not compute PKL hashes:",
             error
         )
 
@@ -14845,13 +14710,13 @@ def saveLoadTestFinal(
             )
 
         print(
-            "✅ JSON globale aggiornato:",
+            "✅ Updated global JSON:",
             pars_path
         )
 
     except Exception as error:
         print(
-            "⚠️ Impossibile aggiornare il JSON globale:",
+            "⚠️ Could not update the global JSON:",
             error
         )
 
@@ -14877,7 +14742,7 @@ def plot_final_tep_summary(
 
     if postICA_final is None:
         raise ValueError(
-            "plot_final_tep_summary ha ricevuto postICA_final=None."
+            "plot_final_tep_summary received postICA_final=None."
         )
 
     experiment_dir=Path(
@@ -15153,6 +15018,8 @@ def plot_final_tep_summary(
         )
     ).strip().upper()
 
+    side_label = {"SX": "Left", "DX": "Right", "UNK": "Unspecified"}.get(side, side)
+
     evoked=postICA_final.average()
 
     data_uv=np.asarray(
@@ -15219,7 +15086,7 @@ def plot_final_tep_summary(
 
     if x_min>=x_max:
         raise ValueError(
-            "Finestra grafica non valida: "
+            "Invalid plotting window: "
             f"{x_min:.1f}–{x_max:.1f} ms."
         )
 
@@ -15230,7 +15097,7 @@ def plot_final_tep_summary(
 
     if not np.any(plot_mask):
         raise ValueError(
-            "La finestra grafica non contiene campioni."
+            "The plotting window contains no samples."
         )
 
     channel_colors=plt.cm.hsv(
@@ -15694,7 +15561,7 @@ def plot_final_tep_summary(
     ax_butterfly.set_title(
         (
             f"Final TEP butterfly — "
-            f"{side} stimulation\n"
+            f"{side_label} stimulation\n"
             f"epochs={n_epochs} | "
             f"channels={n_channels}"
         ),
@@ -15878,7 +15745,7 @@ def plot_final_tep_summary(
 
         if len(scalp_positions)==0:
             raise ValueError(
-                "Nessuna posizione EEG valida."
+                "No valid EEG positions found."
             )
 
         scalp_x=scalp_positions[:,0]
@@ -16058,7 +15925,7 @@ def plot_final_tep_summary(
 
     ax_gmfp.set_title(
         (
-            f"GMFP — {side} stimulation\n"
+            f"GMFP — {side_label} stimulation\n"
             f"peak={gmfp_peak_uv:.3f} µV "
             f"at {gmfp_peak_latency_ms:.1f} ms"
         ),
@@ -16146,8 +16013,8 @@ def plot_final_tep_summary(
                 valid_time_mask
             ):
                 raise ValueError(
-                    "Il TFR non contiene campioni "
-                    "nella finestra richiesta."
+                    "The TFR contains no samples "
+                    "in the requested window."
                 )
 
             ersp_times_plot=ersp_times_ms[
@@ -16227,7 +16094,7 @@ def plot_final_tep_summary(
 
             title=(
                 f"Morlet ERSP — "
-                f"{side} stimulation"
+                f"{side_label} stimulation"
             )
 
             title_details=[]
@@ -16597,7 +16464,7 @@ def plot_final_tep_summary(
         ax_features.set_title(
             (
                 f"Scalar TEP features — "
-                f"{side} stimulation\n"
+                f"{side_label} stimulation\n"
                 "Energy, absolute integral and PCIst summary"
             ),
             pad=8
@@ -16641,7 +16508,7 @@ def plot_final_tep_summary(
     figure.suptitle(
         (
             f"{sub} — Final TEP summary — "
-            f"STIMULATION SIDE: {side}"
+            f"Stimulation side: {side_label}"
         ),
         fontsize=21
     )

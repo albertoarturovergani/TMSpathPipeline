@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from prepare import prepare, read, save, sha, snapshot, reference_inputs, git
 from compare import analyze, getjobs, SIDES, fingerprint
 from report import render
+from public_log import append_comparison
 HERE=Path(__file__).resolve().parent
 
 def stamp():
@@ -43,7 +44,7 @@ def capture(run,out):
             shutil.copyfile(folder/'job.log',target/'job.log')
             for path in (folder/'w').rglob('*_PCIst_baseline_sweep.csv'):shutil.copyfile(path,target/path.name)
     if m['mode']=='working':
-        print('Il confronto include anche le modifiche locali non selezionate in Git.')
+        print('The comparison includes unstaged changes.')
 
 def finish(run,out):
     report=analyze(run)
@@ -63,9 +64,9 @@ def resolve_record(root,name):
     if out.parent!=root or not out.is_dir():raise ValueError("Run must belong to this archive")
     with (root/'registro.jsonl').open(encoding='utf-8') as f:
         rows=[item for line in f if line.strip() for item in [json.loads(line)]
-              if item.get('run')==name and item['event'] in ('STABILE','DA RIVEDERE')]
+              if item.get('run')==name and item['event'] in ('STABLE','REVIEW REQUIRED','STABILE','DA RIVEDERE')]
     if len(rows)!=1 or rows[0]['sha256']!=sha(out/'sha256.json'):
-        raise RuntimeError("Il riepilogo delle impronte non coincide con il registro.")
+        raise RuntimeError("The checksum manifest does not match the audit log.")
     checks=read(out/'sha256.json')
     for n,h in checks.items():
         p=(out/n).resolve(strict=True)
@@ -87,7 +88,7 @@ def verify(config,name,mode):
     cfg=read(config)
     repo=Path(cfg['repo']).resolve()
     if mode=='staged' and git(repo,'ls-files','--unmerged'):
-        raise RuntimeError("Indice Git con conflitti")
+        raise RuntimeError("Unresolved conflicts in the Git index")
     with tempfile.TemporaryDirectory(dir=root,prefix='verify-') as tmp:
         target=snapshot(repo,Path(tmp)/'scripts',revision='HEAD' if mode=='head' else None,mode=mode)
     a=m['candidate']['files'];b=target['files']
@@ -96,9 +97,9 @@ def verify(config,name,mode):
     inputs=reference_inputs(cfg)
     ok=(not delta and cfg['subject']==m['subject'] and cfg.get('seed',42)==m['seed']
         and read(Path(config).with_suffix('.inputs.json'))==raw and inputs==m['files'])
-    ledger(root,dict(event='VERIFICA',run=name,mode=mode,matched=ok,changed=delta,candidate=fingerprint(b)))
-    if not ok:raise RuntimeError('Rieseguire il confronto. Codice o dati diversi. '+', '.join(delta))
-    print("Sorgenti e dati corrispondono alla prova archiviata. Verificare anche la valutazione degli scarti.")
+    ledger(root,dict(event='VERIFY',run=name,mode=mode,matched=ok,changed=delta,candidate=fingerprint(b)))
+    if not ok:raise RuntimeError('Run the comparison again. Code or data changed. '+', '.join(delta))
+    print("The code and data match the archived run. Check the review of any differences.")
 
 def checkcrossversions(config, mode='working', reference=None, jobs=3, init=False, keep=False, *, scratch_root=None):
     """Compare release and candidate using six isolated jobs. Return a JSON-serializable dict."""
@@ -108,7 +109,7 @@ def checkcrossversions(config, mode='working', reference=None, jobs=3, init=Fals
     key=datetime.datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]
     out=root/key
     out.mkdir()
-    ledger(root,dict(event='AVVIO',run=key,mode=mode))
+    ledger(root,dict(event='START',run=key,mode=mode))
     # This directory is allocated exclusively for this call and never points to input data.
     # Keep the archive on its original drive even when using a private local SSD for scratch files.
     scratch_parent = root if scratch_root is None else Path(scratch_root).resolve(strict=True)
@@ -128,33 +129,47 @@ def checkcrossversions(config, mode='working', reference=None, jobs=3, init=Fals
         report=finish(run,out)
     except BaseException as ex:
         (out/'error.txt').write_text(traceback.format_exc(),encoding='utf-8')
-        ledger(root,dict(event='ERRORE',run=key,reason=str(ex),work=str(run)))
-        print('Diagnostica locale:',run,file=sys.stderr)
+        ledger(root,dict(event='ERROR',run=key,reason=str(ex),work=str(run)))
+        print('Local diagnostics in',run,file=sys.stderr)
         raise
+    try:
+        if append_comparison(read(config)['repo'], report):
+            print("Added the local comparison to unitTest/README.md.")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # The private archive is complete. A log failure should not mark the run as failed.
+        print(f"Could not update the log ({exc}). Retry with --log-only {key}.", file=sys.stderr)
     if not keep:
         if scratch.parent!=scratch_parent or not scratch.name.startswith('cxv-'):raise ValueError('Unexpected temporary directory')
         shutil.rmtree(scratch)
-    else:print('File intermedi:',run)
+    else:print('Intermediate files in',run)
     return report
 
 def main():
-    parser=argparse.ArgumentParser(description='Prova manuale TEP e REST senza modificare Git.')
+    parser=argparse.ArgumentParser(description='Run a manual TEP and REST comparison without changing Git history.')
     parser.add_argument('--config',type=Path,required=True)
     parser.add_argument('--mode',choices=['working','staged','head'],default='working')
-    parser.add_argument('--reference',help='Tag o commit Git locale da usare come riferimento')
+    parser.add_argument('--reference',help='Local Git tag or commit to use as reference')
     parser.add_argument('--jobs',type=int,choices=range(1,7),default=3)
-    parser.add_argument('--init',action='store_true',help='Crea le impronte del soggetto solo la prima volta')
-    parser.add_argument('--keep',action='store_true',help='Conserva anche i segnali e i file intermedi di questa prova')
+    parser.add_argument('--init',action='store_true',help='Record input checksums for the first run only')
+    parser.add_argument('--keep',action='store_true',help='Keep the signals and intermediate files from this run')
     g=parser.add_mutually_exclusive_group()
-    g.add_argument('--verify',metavar='ID',help='Controlla se i file corrispondono alla prova indicata')
+    g.add_argument('--verify',metavar='ID',help='Check the files against an archived run')
+    g.add_argument('--log-only',metavar='ID',help='Add an archived comparison to unitTest without reprocessing the data')
     g.add_argument('--note',metavar='ID')
-    parser.add_argument('--scope',default='generale')
-    parser.add_argument('--kind',choices=['previsto','inatteso','da-rivedere'],default='da-rivedere')
+    parser.add_argument('--scope',default='general')
+    # Accept legacy command lines while showing only English options in the help.
+    aliases = {'previsto':'expected', 'inatteso':'unexpected', 'da-rivedere':'review'}
+    parser.add_argument('--kind', type=lambda v: aliases.get(v, v),
+                        choices=['expected','unexpected','review'], default='review')
     parser.add_argument('--reason')
     a=parser.parse_args()
     if a.note:
-        if not a.reason:parser.error('Indicare --reason')
+        if not a.reason:parser.error('Specify --reason')
         annotate(a.config,a.note,a.kind,a.reason,a.scope)
+    elif a.log_only:
+        out=resolve_record(archive_root(a.config),a.log_only)
+        added=append_comparison(read(a.config)['repo'],read(out/'risultati.json'))
+        print("Added the comparison to unitTest/README.md." if added else "Comparison already logged.")
     elif a.verify:verify(a.config,a.verify,a.mode)
     else:checkcrossversions(a.config,a.mode,a.reference,a.jobs,a.init,a.keep)
 if __name__=='__main__':main()

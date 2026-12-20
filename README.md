@@ -150,6 +150,20 @@ from tep import tmspath_utils as tmsu
 from common import tmspath_utils_adj, tmspath_pcist
 ```
 
+### Choosing a recording folder
+
+In the [TEP notebook](scripts/20261209_TEP_v1.ipynb) and [REST notebook](scripts/20261209_REST_v1.ipynb), set `open_file_gui` on the first line of the parameter cell. Run the import cell first.
+
+- `False` (default) uses the paths and subject in the parameter cell. No folder picker opens.
+- `True` opens a directory picker when the parameter cell runs. Select the folder once. The notebook checks the recording before processing. Cancelling stops setup without creating an output folder. Run the parameter cell again to choose a different participant.
+
+| Recording | Folder to select | Example |
+| --- | --- | --- |
+| TEP | Participant folder named after the participant ID. Set `hemispheric_stimulation` to `SX` or `DX` in the parameter cell. | `SUB001/` containing `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` |
+| REST | Participant folder or its `REST/` subfolder. Results are saved beside the recording. | `SUB001/REST/` containing `SUB001REST.asc` and `SUB001REST.EDF` |
+
+Keep `sourceData` and `dataType` set to the acquisition format. If more than one recording matches, switch to manual paths and specify the desired input. The selector only changes file routing. Trial review, ICA and analysis settings are independent.
+
 ### TEP and review notebooks
 
 Open [the TEP notebook](scripts/20261209_TEP_v1.ipynb) from `scripts/`. Set `mainDir` to the directory containing the subject folders, replace `SUB001` and choose `SX` or `DX`. For example, with `mainDir="../data"` and left stimulation, place `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` in `../data/SUB001/`. Use the same recording for both files.
@@ -160,6 +174,7 @@ The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by 
 
 | Setting | Behaviour when running the notebook in order |
 | --- | --- |
+| Manual trial review | Set `trial_preview_h_freq` at the top of the TEP configuration cell. The default is `250` Hz. Use `45` Hz to attenuate fast activity in the preview. Both views span −0.8 to +0.8 s. With the same exclusions, the analysis epochs are identical. |
 | Preprocessing | Windowed detrending, 0.1 Hz high-pass and 45 Hz final low-pass. The initial epoched signal uses the MNE baseline from the start of the epoch to zero. |
 | ICA | Automatic selection is followed by the separate manual review cell. The cell sets `do_ica_manualCheck=True` immediately before ICA. |
 | Standard features | `do_features_extraction=True` exports the mean squared amplitude (µV²) and absolute integral (µV·ms) of the seed TEP over 10–300 ms by default. Direct calls to `extractFeatures` also accept the previous `do_standard_features` flag when the new key is absent. |

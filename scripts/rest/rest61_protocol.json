@@ -197,7 +197,7 @@
     "dependency": "Deterministic linear combination of the two lateral means."
   },
   "pcist": {
-    "label": "PCIst REST SX/DX, canali omologhi",
+    "label": "Resting-state PCIst for homologous left and right channel pairs",
     "scope": "Side-specific calculations on the same averaged epochs and with the same common reference as the global primary PCIst. No hemisphere-specific average reference.",
     "channels": "Only both-valid homologous pairs. Exclude active, historical and interpolated bad channels and midline before hemisphere-specific PCIst. Preserve channel order within each pair list.",
     "pairs": [

@@ -87,7 +87,7 @@ def plotly_evoked(evoked, tlims=(-0.3, 0.6)):
     layout = go.Layout(
         title='',
         xaxis=dict(title='Time (ms)'),
-        yaxis=dict(title='Voltage (uV)'),
+        yaxis=dict(title='Voltage (µV)'),
         hovermode='closest',
         width=1000,  # Set the width in pixels
         height=600
@@ -105,6 +105,20 @@ def plotly_evoked(evoked, tlims=(-0.3, 0.6)):
 
 # %% Applications Classes
 qt_app = None # Global variable to store the Qt Application
+def _plot_eeg_butterfly(epochs, ax, interactive):
+    """Plot sensor averages in µV, leaving MNE objects in V and ICA sources unscaled."""
+    evoked = epochs.average()
+    if interactive:
+        evoked.plot(axes=ax, show=False, unit=True, time_unit="s",
+                    scalings={"eeg": 1e6}, units={"eeg": "µV"})
+    else:
+        ax.plot(evoked.times, evoked.data.T * 1e6, linewidth=1.5)
+        ax.set_xlim(evoked.times[0], evoked.times[-1])
+        ax.set_xlabel("Time (s)")
+    ax.set_ylabel("Amplitude (µV)")
+    ax.ticklabel_format(axis="y", style="plain", useOffset=False)
+
+
 class ICAWorkerThread(QThread):
     finished_signal = pyqtSignal(dict)
 
@@ -190,7 +204,7 @@ class ICAWorkerThread(QThread):
                 # Create the time series axis right below the topomap using GridSpec
                 ax_time = fig.add_subplot(gs[3*row_idx+2, col_idx])
                 
-                # Plot your time series data here. For the sake of this example, I'm using random data
+                # Average each component's time course across epochs.
                 component_epochs = sources[:, i, :]
                 mean_activity = np.mean(component_epochs, axis=0)
                 ax_time.axvline(0, color='k', linestyle='--', alpha=0.5)  # Add a vertical line at time 0
@@ -268,7 +282,7 @@ class ICAWorkerThread(QThread):
             axs[4].set_xlim([epochs.times[0], epochs.times[-1]])
             axs[4].set_title('Average Activity')
             axs[4].set_xlabel('Time (s)')
-            axs[4].set_ylabel('Amplitude')
+            axs[4].set_ylabel('ICA amplitude (a.u.)')
 
             # Topo
             ica.plot_components([comp],
@@ -282,7 +296,7 @@ class ICAWorkerThread(QThread):
             # Noting that the figure is not empty anymore
             self.app.figure_is_empty[comp+1] = False
         
-        # Dataset Evoked Signal (Original)-(Droped)
+        # Show the evoked signal after applying the current component exclusions.
         if self.app.changing_component is not None or not np.any(self.app.dataset_is_updated): # Update Dataset Evoked Signal if Needed 
             self.app.clear_epochs, self.app.clear_var = self.apply_dropping()
             self.app.dataset_is_updated = [False] * (self.app.n_components)
@@ -294,11 +308,7 @@ class ICAWorkerThread(QThread):
             ax = fig.axes[0]
             ax.clear()
             # Display Dataset Evoked Signal
-            if self.app.parameters['interactive_butterfly']:
-                self.app.clear_epochs.average().plot(axes=ax, show=False)
-            else:
-                ax.plot(self.app.clear_epochs.times, self.app.clear_epochs.average().data.T, linewidth=1.5)
-                ax.set_xlim([self.app.clear_epochs.times[0], self.app.clear_epochs.times[-1]])
+            _plot_eeg_butterfly(self.app.clear_epochs, ax, self.app.parameters['interactive_butterfly'])
             ax.set_title(f'Dataset ({self.app.clear_var:.2f}%)')
 
         # Signal with Current ICA Component Removed
@@ -306,11 +316,7 @@ class ICAWorkerThread(QThread):
             new_epochs, new_var = self.apply_dropping(comp)
             ax = fig.axes[1]
             ax.clear()
-            if self.app.parameters['interactive_butterfly']:
-                new_epochs.average().plot(axes=ax, show=False)
-            else:
-                ax.plot(new_epochs.times, new_epochs.average().data.T, linewidth=1.5)
-                ax.set_xlim([new_epochs.times[0], new_epochs.times[-1]])
+            _plot_eeg_butterfly(new_epochs, ax, self.app.parameters['interactive_butterfly'])
             ax.set_title(f'Dataset - ICA{str(comp).zfill(3)} ({new_var:.2f}%)')
         
         self.app.changing_component = None
@@ -364,7 +370,7 @@ class ICA_Application(QWidget):
         # Get Main Parameters:
         self.exclude = np.sort(self.ica.exclude).tolist()
         self.n_components = self.ica.n_components_
-        self.ica_labels = ['Component ' + str(i).zfill(3) for i in range(1, self.n_components+1)]
+        self.ica_labels = [f'ICA{i:03d}' for i in range(self.n_components)]
         self.original_explained_variance = np.sum(epochs.get_data()**2)
 
         # Return value
@@ -432,8 +438,8 @@ class ICA_Application(QWidget):
         # Set buttons starting state
         self.button_left.setEnabled(False)
         self.button_left.setText('Overview')
-        self.button_right.setText('Single Component Vizualization')
-        self.button_right.setToolTip('Go to single component vizualization')
+        self.button_right.setText('Single Component View')
+        self.button_right.setToolTip('Inspect an individual ICA component')
 
     def setup_left_layout(self):
         left_layout = QVBoxLayout()
@@ -445,10 +451,12 @@ class ICA_Application(QWidget):
         # List widgets
         self.list1 = self.create_list_widget(self.move_item_to_list2)
         self.list2 = self.create_list_widget(self.move_item_to_list1)
-        for item in self.ica_labels:
-            list_item1 = QListWidgetItem(item)
-            list_item1.setTextAlignment(Qt.AlignCenter)
-            self.list1.addItem(list_item1)
+        for index, label in enumerate(self.ica_labels):
+            item = QListWidgetItem(label)
+            # Keep the MNE index independent of the label and the sorted row.
+            item.setData(Qt.UserRole, index)
+            item.setTextAlignment(Qt.AlignCenter)
+            self.list1.addItem(item)
 
         # Buttons
         self.change_component_button = self.create_button('Remove/Restore [R]', self.change_item, 'R', 'Drop/Restore the selected component\n(Shortcut: R)')
@@ -456,6 +464,10 @@ class ICA_Application(QWidget):
         self.show_button = self.create_button('Show [S]', self.show_item, 'S', 'Show the selected component\n(Shortcut: S)')
         self.save_ica_button = self.create_button('Save ICA', self.save_ica, 'Ctrl+S', 'Save the ICA object\n(Shortcut: Ctrl+S)')
         self.save_figure_button = self.create_button('Save Figure', self.save_figure, 'Ctrl+Shift+S', 'Save the current figure\n(Shortcut: Ctrl+Shift+S)')
+
+        # Keep the selected list focused when clicking Show or Remove/Restore.
+        self.show_button.setFocusPolicy(Qt.NoFocus)
+        self.change_component_button.setFocusPolicy(Qt.NoFocus)
 
         # Watermark
         watermark = QLabel("Couto, B.A.N. ICApp (2023).", self)
@@ -493,7 +505,9 @@ class ICA_Application(QWidget):
 
         # Number input
         self.page_number_input = QLineEdit(self)
-        self.page_number_input.setFixedWidth(50)
+        self.page_number_input.setFixedWidth(60)
+        self.page_number_input.setPlaceholderText('Home')
+        self.page_number_input.setToolTip(f'ICA index (0–{self.n_components - 1})')
         self.page_number_input.setAlignment(Qt.AlignCenter)
         self.page_number_input.returnPressed.connect(self.go_to_page)
 
@@ -564,7 +578,6 @@ class ICA_Application(QWidget):
         return list_widget
 
     def go_home(self):
-        self.page_number_input.setText('Home')
         self.switch_to_page(0)
 
     def show_item(self):
@@ -575,11 +588,7 @@ class ICA_Application(QWidget):
             current_item = current_widget.selectedItems()[0]
 
         if current_item is not None:
-            try:
-                index = self.ica_labels.index(current_item.text())
-                self.switch_to_page(index + 1)
-            except ValueError:
-                pass
+            self.show_component(current_item.data(Qt.UserRole))
 
     def change_item(self):
         current_widget = QApplication.focusWidget()
@@ -600,7 +609,7 @@ class ICA_Application(QWidget):
             self.list1.takeItem(self.list1.row(current_item))
             self.list2.addItem(current_item)
             self.ica.exclude = self.get_bads()
-            self.changing_component = int(current_item.text()[-3:])-1
+            self.changing_component = current_item.data(Qt.UserRole)
             self.request_update()
 
     def move_item_to_list1(self):
@@ -609,7 +618,7 @@ class ICA_Application(QWidget):
             self.list2.takeItem(self.list2.row(current_item))
             self.list1.addItem(current_item)
             self.ica.exclude = self.get_bads()
-            self.changing_component = int(current_item.text()[-3:])-1
+            self.changing_component = current_item.data(Qt.UserRole)
             self.request_update()
 
     def go_left(self):
@@ -623,28 +632,33 @@ class ICA_Application(QWidget):
             self.switch_to_page(current_index + 1)
 
     def go_to_page(self):
-        page_number = self.page_number_input.text()
-        if not page_number.isdigit():
-            return
-        
-        page_number = int(page_number)
+        value = self.page_number_input.text().strip()
+        if value.isdecimal() and 0 <= int(value) < self.n_components:
+            self.show_component(int(value))
+        else:
+            self.display_component_index(self.stacked_widget.currentIndex())
 
-        if 0 <= page_number < self.n_components:
-            self.switch_to_page(page_number)
+    def show_component(self, component):
+        # The overview occupies stack slot 0. Only Qt pages have this offset.
+        self.switch_to_page(component + 1)
+
+    def display_component_index(self, page):
+        self.page_number_input.setText(str(page - 1) if page else '')
 
     def switch_to_page(self, i):
         self.stacked_widget.setCurrentIndex(i)
-        self.page_number_input.setText(str(i))
+        self.display_component_index(i)
         self.current_page = i
         if i == 0:
+            self.button_right.setEnabled(True)
             self.button_left.setEnabled(False)
             self.button_left.setText('Overview')
-            self.button_right.setText('Single Component Vizualization')
-            self.button_right.setToolTip('Go to single component vizualization')
+            self.button_right.setText('Single Component View')
+            self.button_right.setToolTip('Inspect an individual ICA component')
         elif i==1:
             self.button_left.setEnabled(True)
             self.button_left.setText('Overview')
-            self.button_left.setToolTip('Go to the overview component')
+            self.button_left.setToolTip('Go to the overview')
             self.button_right.setEnabled(True)
             self.button_right.setText('Next >')
             self.button_right.setToolTip('Go to the next component')
@@ -679,27 +693,14 @@ class ICA_Application(QWidget):
         canvas.draw()
 
     def get_bads(self):
-        bad_items = []
-        for index in range(self.list2.count()):
-            bad_items.append(self.list2.item(index).text())
-        bads = [int(bad_item[-3:])-1 for bad_item in bad_items]
-        return bads
+        return sorted(self.list2.item(row).data(Qt.UserRole)
+                      for row in range(self.list2.count()))
 
     def exclude_items(self):
-        # iterate over the items in the 'good' list in reverse order
-        for i in range(self.list1.count()-1, -1, -1):
-            item = self.list1.item(i)
-
-            # if the item's text is in the exclude list, move it to the 'bad' list
-            if int(item.text()[-3:])-1 in self.exclude:
-                self.list1.takeItem(i)
-                list_item = QListWidgetItem(item.text())
-                list_item.setTextAlignment(Qt.AlignCenter)
-                self.list2.addItem(list_item)
-
-        # re-sort the lists
-        self.list1.sortItems()
-        self.list2.sortItems()
+        excluded = set(self.exclude)
+        for row in range(self.list1.count() - 1, -1, -1):
+            if self.list1.item(row).data(Qt.UserRole) in excluded:
+                self.list2.addItem(self.list1.takeItem(row))
 
     def plot_style_and_colors(self):
         palette = QApplication.palette()
@@ -797,9 +798,9 @@ def plot_gmfp(epochs,channels='all',  ax=None, show=True):
     if ax is None:
         fig, ax = plt.subplots(1, 1)
     gmfp = get_gmfp(epochs, channels=channels)
-    ax.plot(epochs.times, gmfp)
+    ax.plot(epochs.times, gmfp * 1e6)
     ax.set_xlabel('Time (s)')
-    ax.set_ylabel('GMFP (uV)')
+    ax.set_ylabel('GMFP (µV)')
     ax.set_xlim(epochs.times[0], epochs.times[-1])
     nchs = len(epochs.ch_names)
     if channels != 'all':

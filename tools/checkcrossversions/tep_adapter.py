@@ -99,6 +99,14 @@ def run(ctx):
         raise RuntimeError("Unexpected TEP source module")
     plt.switch_backend("Agg")
     plt.ioff()
+    # The folder picker is evaluated before ordinary overrides. Disable only
+    # its literal switch in the private replay, even if the notebook was saved with True.
+    for stmt in config[1].body:
+        if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == "open_file_gui"):
+            if not isinstance(stmt.value, ast.Constant) or type(stmt.value.value) is not bool:
+                raise ValueError("Expected a literal open_file_gui switch.")
+            stmt.value.value = False
     execute(config)
     pars = ns["json_data"]
     defaults = copy.deepcopy(pars)
@@ -110,6 +118,18 @@ def run(ctx):
                    ICA_seed=42, detrend_noise_seed=42,
                    do_tep_natural_frequency=True, do_pcist=True,
                    do_fooof_features=False)
+    # Always run from the isolated recording, even if a working notebook was
+    # last saved with interactive dialogs enabled.
+    # Apply one identical routing policy to both releases. Older notebooks
+    # read only the legacy side spelling and ignore the extra dialog controls.
+    changes.update(hemispheric_stimulation=side, inputDir=None, input_file=None,
+                   use_session_dialogs=False, open_file_gui=False,
+                   tep_show_trigger_browser=False)
+    for key in ("experiment_dir", "output_directory"):
+        if key in pars:
+            changes[key] = None
+    if "sourceData" in pars:
+        changes.update(sourceData="MAYER", dataType="ASCII")
     ctx.config(defaults, changes)
     pars.update(changes)
     if pars.get("use_synthetic_tep_ground_truth") or pars.get("do_artifact"):

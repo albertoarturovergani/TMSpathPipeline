@@ -122,7 +122,8 @@ class TepModuleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tep = functions(TEP, "load_pipeline_version", "extractFeatures",
-                            "computeFeatExtraction_v2", "make_json_serializable",
+                            "computeFeatExtraction_v2", "resolve_tep_seed_channels",
+                            "make_json_serializable",
                             "create_butterfly_topomap_gif")
 
     def test_shared_version_record(self):

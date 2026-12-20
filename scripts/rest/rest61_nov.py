@@ -53,7 +53,7 @@ def _integral(f, y, lo, hi):
 def _spectral(raw, good, runs):
     starts = [s for a, b in runs for s in range(a, b - 512 + 1, 256)]
     if len(starts) < 2:
-        raise ValueError("Occorrono almeno due finestre Welch integre da 4 s")
+        raise ValueError("At least two complete 4 s Welch windows are required")
     data = raw.get_data()
     psd = np.zeros((len(good), 513))
     for start in starts:
@@ -76,7 +76,7 @@ def _spectral(raw, good, runs):
         try:
             model.fit(freq, psd[i], [1, 40])
             if not model.has_model or not np.isfinite(model.aperiodic_params_).all():
-                raise ValueError("FOOOF non ha prodotto un fit valido")
+                raise ValueError("FOOOF returned no valid fits")
         except Exception as exc:
             ch.update(fit_ok=False, error=str(exc))
         else:
@@ -93,7 +93,7 @@ def _spectral(raw, good, runs):
     mean_psd = psd.mean(0)
     total = _integral(freq, mean_psd, 1, 40)
     if not np.isfinite(total) or total <= 0:
-        raise ValueError("Potenza EEG complessiva non valida nel range 1–40 Hz")
+        raise ValueError("Invalid total EEG power in the 1–40 Hz range")
     mean_ap = ap[fitted].mean(0) if fitted else np.full(freq.shape, np.nan)
     corrected = (psd[fitted] - ap[fitted]).mean(0) if fitted else None
     metrics = {}
@@ -209,7 +209,7 @@ def compute_november(fif_path, pars, subject_id, workdir):
             bad.update([flagged] if isinstance(flagged, str) else flagged)
         good = [i for i, ch in enumerate(raw.ch_names) if ch not in bad]
         if not good:
-            raise ValueError("Nessun canale EEG valido dopo l'esclusione dei bad")
+            raise ValueError("No valid EEG channels remain after excluding bad channels")
         names = [raw.ch_names[i] for i in good]
         h, spectra = _spectral(raw, good, runs)
         conn, qc = _connectivity(raw, names, runs)

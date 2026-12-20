@@ -15,16 +15,16 @@ def metric_table(a,b):
     for k in sorted(a.keys()|b.keys()):
         x,y=a.get(k),b.get(k)
         delta=percent=None
-        if k not in a:status='aggiunta'
-        elif k not in b:status='rimossa'
+        if k not in a:status='added'
+        elif k not in b:status='removed'
         elif x is None or y is None:
-            status='assente in entrambe' if x is y else ('ora assente' if y is None else 'ora disponibile')
+            status='missing in both' if x is y else ('now missing' if y is None else 'now available')
         elif isinstance(x,(int,float)) and isinstance(y,(int,float)):
             if not (math.isfinite(x) and math.isfinite(y)):raise ValueError(k+' non-finite value')
             delta=y-x
             percent=100*delta/abs(x) if abs(x)>ABS else None
-            status='uguale' if x==y else ('arrotondamento' if math.isclose(x,y,abs_tol=ABS,rel_tol=REL) else 'variazione')
-        else:status='uguale' if x==y else 'variazione'
+            status='unchanged' if x==y else ('rounding' if math.isclose(x,y,abs_tol=ABS,rel_tol=REL) else 'changed')
+        else:status='unchanged' if x==y else 'changed'
         rows.append(dict(key=k,base=x,candidate=y,delta=delta,delta_pct_abs_base=percent,change=status))
     return rows
 
@@ -45,7 +45,7 @@ def compare_signal(folders,phase,side,excluded):
          'fields_changed':[f for f in ('shape','sfreq','channels','bad','start','end','origin','events','selection','annotations') if a.get(f)!=b.get(f)],
          'identical_array':a['sha256']==b['sha256']}
     if any(f in out['fields_changed'] for f in ('sfreq','start','end','origin')) or x.ndim!=y.ndim or x.shape[-1]!=y.shape[-1]:
-        out.update(comparable=False,reason='Griglie temporali diverse')
+        out.update(comparable=False,reason='Different time grids')
         return out
     if x.ndim==3:
         def events(q):
@@ -57,7 +57,7 @@ def compare_signal(folders,phase,side,excluded):
         out.update(epochs_equal=len(common),base_only_events=[p[0] for p in sorted(m.keys()-n.keys())],
                    candidate_only_events=[p[0] for p in sorted(n.keys()-m.keys())])
         if not common:
-            return dict(out,comparable=False,reason='Nessun evento abbinabile')
+            return dict(out,comparable=False,reason='No matching events')
         ix=[m[i] for i in common];iy=[n[i] for i in common]
         def samples(z,c,i):return z[i,c,:].reshape(-1)
     else:
@@ -136,7 +136,7 @@ def compare_side(run,side):
     if side!='REST':
         for q in rows:
             if q['key']=='TEP_natural_frequency_hz' and any(v.get('TEP_natural_frequency_power_db',1)<=0 for v in native):
-                q.update(delta=None,delta_pct_abs_base=None,change='confronto non stimabile')
+                q.update(delta=None,delta_pct_abs_base=None,change='not comparable')
     diagnostic=[]
     if side=='REST':
         legacy=[read(d/'rest_common.json')['metrics'] for d in ds]
@@ -166,15 +166,15 @@ def compare_side(run,side):
         items=set()
         with (d/'job.log').open(encoding='utf8',errors='replace') as log:
             for l in log:
-                if 'h5io' in l.lower():items.add("Esportazione HDF5 opzionale non disponibile (h5io)")
+                if 'h5io' in l.lower():items.add("Optional HDF5 export unavailable (h5io)")
         if side!='REST':
             v=read(d/'features.json')
             p=v['params'];f=v['metrics'].get('TEP_natural_frequency_hz')
             score=p.get('TEP_natural_frequency_score',v['metrics'].get('TEP_natural_frequency_power_db'))
             if score is not None and score<=0:
-                items.add("Frequenza naturale non stimabile. Il punteggio ERSP positivo massimo è zero e la frequenza riportata è il primo valore della griglia.")
+                items.add("Natural frequency could not be estimated. The maximum positive ERSP score is zero. The reported frequency is the first point on the grid.")
             elif f is not None and f in (p.get('tep_nf_fmin'),p.get('tep_nf_fmax')):
-                items.add(f"Frequenza naturale al limite della banda ({f:g} Hz)")
+                items.add(f"Natural frequency at the band edge ({f:g} Hz)")
         warnings.append(sorted(items))
     changed=[s for s,q in signals.items() if not q['identical_array'] or q['fields_changed']]
     return dict(side=side,paths=[d.name for d in ds],seconds=[q['seconds'] for q in stats],env=a['env'],runner=a['runner'],
@@ -202,15 +202,15 @@ def analyze(run):
     for side in SIDES:
         s=report['checks'][side]=compare_side(run,side)
         s['review']=[]
-        if s['first_change']=='raw':s['review'].append("Segnale o metadati differenti al caricamento")
-        if s['defaults']:s['review'].append("Parametri predefiniti cambiati")
-        if s['first_change']:s['review'].append("Scarti nel segnale o nella selezione")
-        if s['ica'][0]!=s['ica'][1]:s['review'].append("Cambiamento ICA")
+        if s['first_change']=='raw':s['review'].append("Signal or metadata differ at input")
+        if s['defaults']:s['review'].append("Defaults changed")
+        if s['first_change']:s['review'].append("Signal or selection changed")
+        if s['ica'][0]!=s['ica'][1]:s['review'].append("ICA changed")
         for group in ('native','diagnostic','sweep'):
             v=collections.Counter(q['change'] for q in s[group])
-            for status in ('aggiunta','rimossa','variazione','ora assente','ora disponibile','confronto non stimabile'):
+            for status in ('added','removed','changed','now missing','now available','not comparable'):
                 if v[status]:s['review'].append(f"{group} · {status} ({v[status]})")
         for i,j in enumerate(s['warnings']):
-            if j:s['review'].append(('Base' if i==0 else 'Candidata')+' · '+', '.join(j))
-    report['status']='DA RIVEDERE' if any(s['review'] for s in report['checks'].values()) else 'STABILE'
+            if j:s['review'].append(('Base' if i==0 else 'Candidate')+' · '+', '.join(j))
+    report['status']='REVIEW REQUIRED' if any(s['review'] for s in report['checks'].values()) else 'STABLE'
     return report

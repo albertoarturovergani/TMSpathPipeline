@@ -1,10 +1,10 @@
-# Feature REST
+# REST features
 
-Il notebook `20261209_REST_v1.ipynb` usa il profilo predefinito [report61](REST61.md). Le 61 misure del report, i salvataggi e i controlli di riproducibilità sono descritti in quella guida.
+The notebook `20261209_REST_v1.ipynb` uses [report61](REST61.md) by default. That guide covers the 61 report measures, saved files and reproducibility checks.
 
-## Modalità personalizzata per analisi separate
+## Custom mode for separate analyses
 
-Gli esempi seguenti descrivono l’API selettiva precedente. Le liste esplicite attivano questa modalità. Salvare i risultati esplorativi in una cartella diversa da quella del report.
+The examples below describe the earlier feature selection API. Passing explicit lists activates this mode. Save exploratory results in a folder separate from the report.
 
 ```python
 temporal = ["hjorth"]
@@ -23,41 +23,36 @@ rest_results, json_data = tmsr.extractRestFeatures(
 )
 ```
 
-Questo esempio estrae solo mobilità e complessità di Hjorth. I nomi delle liste
-identificano gruppi di misure: un selettore può quindi produrre più feature.
+This example extracts only Hjorth mobility and complexity. A selector names a group of measures and can produce several features.
 
-## Selettori disponibili
+## Available selectors
 
-| Famiglia | Selettore | Risultati con bande e riferimenti predefiniti |
+| Family | Selector | Outputs with the default bands and references |
 |---|---|---|
-| `spectral` | `fooof_aperiodic` (alias `aperiodic`) | Esponente e offset FOOOF: 2 |
-| | `relative_power` | Potenza relativa nelle cinque bande: 5 |
-| | `corrected_power` | Potenza corretta per la componente aperiodica: 5 |
-| | `fooof_periodic` (alias `peaks`) | Frequenza, altezza e larghezza del picco nelle cinque bande: 15 |
-| | `fooof` | Include `fooof_aperiodic` e `fooof_periodic`: 17, senza duplicare i risultati |
-| | `absolute_power` | Potenza assoluta nelle cinque bande: 5, opzionali |
-| `connectivity` | `wpli2_debiased` | wPLI² debiased, cinque bande × due riferimenti: 10 |
-| | `imcoh` (alias `imcoh_abs`) | Coerenza immaginaria assoluta, cinque bande × due riferimenti: 10 |
-| | `psi` | Phase Slope Index, cinque bande × due riferimenti: 10, opzionali |
-| | `gc` | GC sinistra→destra, destra→sinistra e netta, sei bande × due riferimenti: 36, opzionali |
-| | `trgc` | GC netta corretta per inversione temporale, sei bande × due riferimenti: 12, opzionali |
-| `temporal` | `lz` | Lempel–Ziv normalizzata: 1 |
-| | `hjorth` | Mobilità e complessità: 2 |
-| | `permutation_entropy` | Entropia di permutazione: 1 |
-| | `sample_entropy` | Sample entropy: 1 |
-| | `acf_decay` | Primo attraversamento di 1/e dell'autocorrelazione: 1 |
-| | `rms_variability` | Variabilità robusta dell'RMS: 1 |
-| | `rest_pcist` | Media aritmetica e deviazione standard campionaria dei PCIst primari di 100 medie, ciascuna di 100 trial REST: 2; sweep separato nelle diagnostiche |
+| `spectral` | `fooof_aperiodic` (alias `aperiodic`) | FOOOF exponent and offset (2) |
+| | `relative_power` | Relative power in five bands (5) |
+| | `corrected_power` | Power corrected for the aperiodic component (5) |
+| | `fooof_periodic` (alias `peaks`) | Peak frequency, height and bandwidth in five bands (15) |
+| | `fooof` | Combines `fooof_aperiodic` and `fooof_periodic` without duplicating results (17) |
+| | `absolute_power` | Absolute power in five bands (5, optional) |
+| `connectivity` | `wpli2_debiased` | Debiased wPLI² across five bands × two references (10) |
+| | `imcoh` (alias `imcoh_abs`) | Absolute imaginary coherence across five bands × two references (10) |
+| | `psi` | Phase slope index across five bands × two references (10, optional) |
+| | `gc` | Left-to-right, right-to-left and net Granger causality (GC) across six bands × two references (36, optional) |
+| | `trgc` | Net GC corrected for time reversal across six bands × two references (12, optional) |
+| `temporal` | `lz` | Normalized Lempel–Ziv complexity (1) |
+| | `hjorth` | Mobility and complexity (2) |
+| | `permutation_entropy` | Permutation entropy (1) |
+| | `sample_entropy` | Sample entropy (1) |
+| | `acf_decay` | First time the autocorrelation crosses 1/e (1) |
+| | `rms_variability` | Robust RMS variability (1) |
+| | `rest_pcist` | Arithmetic mean and sample standard deviation of the primary PCIst values for 100 averages of 100 REST trials each (2). The diagnostics store the baseline sweep separately. |
 
-Le cinque bande predefinite sono delta 1–4, theta 4–8, alfa 8–13, beta 13–30
-e gamma 30–40 Hz. GC/TRGC comprendono anche il totale 1–40 Hz. I due riferimenti
-di connettività sono riferimento medio e CSD; le ROI sono gruppi di sensori.
+The five default bands are delta (1–4 Hz), theta (4–8 Hz), alpha (8–13 Hz), beta (13–30 Hz) and gamma (30–40 Hz). GC and TRGC also include the full 1–40 Hz range. Connectivity uses the average reference and current source density (CSD). Each region of interest (ROI) is a group of sensors.
 
-La selezione iniziale nel notebook produce **56 feature**: 27 spettrali,
-20 di connettività e 9 temporali/complessità. Aggiungendo `gc` e `trgc`
-si ottiene il pannello ampliato da **104**.
+The original notebook selection in this mode produced **56 features** across three domains, with 27 spectral, 20 connectivity and 9 temporal or complexity measures. Adding `gc` and `trgc` expands this panel to **104 features**.
 
-Per combinare le misure richieste per nome:
+Use the selector names to combine measures across families.
 
 ```python
 temporal = ["hjorth"]
@@ -65,32 +60,18 @@ connectivity = ["psi"]
 spectral = ["fooof"]
 ```
 
-La feature globale PSI è la media del valore assoluto sulle 15 coppie delle
-sei ROI. Riassume l'intensità della PSI, senza conservare una direzione netta
-del collegamento nel singolo valore aggregato.
+The global PSI feature averages the absolute values over the 15 pairs of six ROIs. It summarizes the strength of the phase slope index. Aggregation removes the net direction of individual connections.
 
-## Liste, opzioni e compatibilità
+## Lists, options and compatibility
 
-- Se almeno una delle tre liste viene passata, la selezione è esplicita.
-  Una famiglia con `[]` o `None` è disabilitata. Per esempio,
-  `temporal=["hjorth"]` da sola abilita solo Hjorth.
-- I nomi non riconosciuti generano un errore: non vengono ignorati.
-- I nomi sono insensibili alle maiuscole; spazi e trattini sono normalizzati
-  a underscore, per esempio `FOOOF Aperiodic` e `fooof_aperiodic` sono equivalenti.
-  Gli alias vengono ricondotti ai nomi canonici nei metadati della selezione;
-  ripetere una misura o indicarla sia direttamente sia tramite `fooof` non
-  duplica il calcolo o le colonne.
-- Se tutte e tre le liste sono omesse o `None`, resta il comportamento
-  precedente della funzione. I flag `rest_compute_*`, il confronto pre/post ICA
-  e il PCIst allineato ai trigger TEP appartengono a questa modalità precedente.
-- Nella modalità selettiva le tre liste controllano il calcolo. Passare
-  `preICA_rest` o `pcist_module_name` non abilita automaticamente confronti
-  pre/post ICA o analisi sui trigger TEP.
-- Se `rest_pcist` è selezionato, i parametri `pcist_*` di `json_data` definiscono
-  il calcolo primario e lo sweep delle baseline, come nel TEP. Il flag
-  `do_pcist` non sostituisce la selezione `temporal=["rest_pcist"]`.
+- Passing at least one list makes the selection explicit. In this mode, `[]` or `None` disables a family. For example, passing only `temporal=["hjorth"]` enables just the Hjorth measures.
+- Unrecognized names raise an error.
+- Names are case-insensitive. Spaces and hyphens become underscores, so `FOOOF Aperiodic` and `fooof_aperiodic` are equivalent. Selection metadata use canonical names for aliases. Repeating a measure or selecting it both directly and through `fooof` produces one calculation and one set of columns.
+- Omitting all three lists or setting all three to `None` preserves the earlier function behavior. The `rest_compute_*` flags, pre- and post-ICA comparison and PCIst aligned to TEP triggers belong to this older mode.
+- In selection mode, the three lists control the calculations. Passing `preICA_rest` or `pcist_module_name` leaves pre- and post-ICA comparisons and TEP-trigger analyses disabled.
+- When `rest_pcist` is selected, the `pcist_*` settings in `json_data` define the primary calculation and baseline sweep, as in TEP. Select `temporal=["rest_pcist"]` explicitly. The `do_pcist` flag alone cannot activate it.
 
-Le opzioni di calcolo sono raggruppate per famiglia:
+Group calculation options by family.
 
 ```python
 feature_options = {
@@ -98,72 +79,36 @@ feature_options = {
     "connectivity": {"n_epochs": 10},
     "temporal": {"pcist_windows": 100, "pcist_replicates": 100, "pcist_seed": 42},
 }
-# Passare feature_options=feature_options alla stessa chiamata.
+# Pass feature_options=feature_options to the same call.
 ```
 
-Le opzioni vanno cambiate mantenendo una configurazione coerente tra soggetti;
-valori e nomi non validi generano un errore. Omettere `feature_options` utilizza
-i valori predefiniti.
+Keep the configuration consistent across participants. Invalid names or values raise an error. Omit `feature_options` to use the defaults.
 
-## Metodi e interpretazione
+## Methods and interpretation
 
-FOOOF REST usa finestre native da 4 s e fit 4–40 Hz, come descritto sotto.
-Questo default è distinto dalla ricetta TEP.
-`relative_power` e `absolute_power` mantengono il percorso precedente:
-SciPy, finestre Hamming da 4 s a 128 Hz, overlap 50%, FFT 1024 e PSD in µV²/Hz.
-La connettività usa MNE/MNE-Connectivity su 10 finestre disgiunte da 8 s,
-con riferimento medio e CSD. Lempel–Ziv usa AntroPy su finestre da 8 s.
-Hjorth, entropie, ACF e RMS usano finestre da 5 s a 256 Hz, AntroPy per le
-entropie e formule esplicite NumPy/SciPy per Hjorth, ACF e RMS.
-Il REST-PCIst mantiene la frequenza del segnale finale.
-Finestre e aggregazioni sono riportate nelle diagnostiche.
+In this mode, REST FOOOF uses 4 s windows at the native sampling rate and fits 4–40 Hz. The TEP settings differ, as described below.
 
-Il segnale storico del progetto ha una banda disponibile circa 1,59–45 Hz:
-il tratto inferiore della delta e le zone attenuate dai filtri risentono del
-filtraggio. Limitare il fit FOOOF a 4–40 Hz non applica un altro filtro
-e non recupera le frequenze attenuate nel segnale già preprocessato.
-La disponibilità di un numero non prova da sola la qualità del fit o la
-validità biologica della misura.
+- `relative_power` and `absolute_power` use the earlier SciPy procedure with 4 s Hamming windows at 128 Hz, 50% overlap, a 1024-point FFT and PSD in µV²/Hz.
+- Connectivity uses MNE and MNE-Connectivity on 10 disjoint 8 s windows with average reference and CSD.
+- Lempel–Ziv complexity uses AntroPy on 8 s windows.
+- Hjorth measures, entropies, autocorrelation (ACF) and RMS use 5 s windows at 256 Hz. AntroPy computes the entropies. Explicit NumPy/SciPy formulas compute Hjorth measures, ACF and RMS.
+- REST PCIst retains the sampling rate of the final signal. Diagnostics record the windows and aggregation procedures.
 
-`rest_pcist` costruisce 100 repliche, ciascuna media di 100 trial di EEG
-spontaneo, calcola il PCIst su ogni media e ne riassume la distribuzione.
-È un descrittore **esplorativo**, senza stimolo;
-è distinto dal PCIst null/control allineato ai trigger TEP e non equivale
-a una misura perturbazionale validata.
+For historical recordings, the high-pass value in the file header may differ from the nominal processing setting. Check the actual filters when interpreting the lower end of the delta band and regions near the 45 Hz low-pass cutoff. Limiting the FOOOF fit to 4–40 Hz does not refilter the signal or recover attenuated frequencies. A numerical result alone cannot establish fit quality or biological validity.
 
-Un picco non rilevato produce `None`, non zero. GC/TRGC non stimabili per rango
-o condizionamento insufficienti restano mancanti, con il motivo nelle
-diagnostiche. Le 56/104 colonne attese possono quindi contenere valori mancanti.
+`rest_pcist` forms 100 replicates. Each averages 100 spontaneous EEG trials. The algorithm computes PCIst on every average and summarizes the distribution. This **exploratory** measure uses no stimulus. It differs from the null or control PCIst aligned to TEP triggers and has not been validated as a perturbational measure.
 
-## FOOOF REST: finestre 4 s e fit 4–40 Hz
+An undetected peak yields `None`. GC and TRGC values remain missing when data rank or conditioning is insufficient, and diagnostics record the reason. Both the 56-column and 104-column panels can therefore contain missing values.
 
-La versione `rest-selected-1.6` usa per default il metodo `fooof-rest-2.0`
-per `fooof_aperiodic`, `fooof_periodic` e il fit di `corrected_power`.
-La PSD e il fit lavorano alla frequenza di campionamento del `Raw` finale,
-in **V²/Hz**, senza ricampionamento, nuovo riferimento o filtro aggiuntivo.
-Il range **4–40 Hz** limita soltanto i punti usati dal modello FOOOF:
-non è una nuova banda di filtraggio e non modifica il segnale di ingresso.
+## REST FOOOF with 4 s windows and a 4–40 Hz fit
 
-Sono mantenuti i canali EEG finali già interpolati ed esclusi solo quelli
-ancora in `raw.info["bads"]`. Ogni tratto finito e privo di annotazioni
-BAD/EDGE viene elaborato separatamente. Le finestre Welch non attraversano
-giunte, intervalli esclusi o campioni non finiti. I tratti più corti della
-finestra richiesta sono esclusi: non vengono concatenati né accorciati
-per ottenere comunque una stima.
+For `fooof_aperiodic`, `fooof_periodic` and the fit used by `corrected_power`, version `rest-selected-1.6` defaults to `fooof-rest-2.0`. PSD estimation and fitting use the final `Raw` sampling rate and **V²/Hz** without resampling, rereferencing or additional filtering. The **4–40 Hz** range determines which points FOOOF fits. It leaves the input signal unchanged.
 
-SciPy Welch usa finestre **Hann da 4 s**, overlap 50%, media aritmetica,
-`nperseg=round(4 * Fs)` e `nfft=nperseg`, senza zero padding.
-La PSD globale è la media delle PSD dei tratti, pesata per il numero di
-finestre complete di ciascun tratto: equivale a dare lo stesso peso a
-ogni finestra. Per Fs 128, 512 e 4096 Hz la griglia è **0,25 Hz**.
-I conteggi effettivi dei campioni, overlap e durata sono registrati anche
-quando una Fs frazionaria richiede arrotondamento ai campioni.
-È necessaria almeno una finestra completa e una griglia con almeno tre
-bin nel range di fit; un range oltre il Nyquist nativo non è ammesso.
+This mode retains interpolated EEG channels and excludes only those still listed in `raw.info["bads"]`. Each finite segment free of BAD/EDGE annotations is processed separately. Welch windows never cross a join, an excluded interval or a nonfinite sample. The algorithm skips segments shorter than the requested window without concatenating segments or shortening the window.
 
-FOOOF conserva `aperiodic_mode="fixed"` e gli altri default della libreria,
-compresi i criteri e il numero massimo dei picchi. Non vengono aggiunte
-soglie o limiti ai picchi per velocizzare il calcolo.
+SciPy Welch uses **4 s Hann windows**, 50% overlap, arithmetic averaging, `nperseg=round(4 * Fs)` and `nfft=nperseg`, with no zero padding. The global PSD is a weighted mean of segment PSDs. Each segment's weight is its number of complete windows, giving every window equal weight. For sampling rates of 128, 512 and 4096 Hz, the frequency spacing is **0.25 Hz**. The recorded sample counts, overlap and duration reflect any rounding required for a fractional sampling rate. At least one complete window and three frequency bins in the fit range are required. The upper limit cannot exceed the native Nyquist frequency.
+
+FOOOF uses `aperiodic_mode="fixed"` and the remaining library defaults, including peak criteria and the maximum peak count. The algorithm does not impose extra peak thresholds or limits to speed up processing.
 
 ```python
 feature_options = {
@@ -175,49 +120,17 @@ feature_options = {
 }
 ```
 
-`fooof_window_seconds` accetta una durata positiva finita oppure `None`.
-Le opzioni `sfreq`, `window_seconds`, `overlap` e `nfft` riguardano invece
-solo `relative_power` e `absolute_power`, che conservano la ricetta Hamming
-precedente. I campi legacy `rest_features_aperiodic_fmin/fmax` non delimitano
-il fit della modalità selettiva.
+`fooof_window_seconds` accepts a finite positive duration or `None`. The options `sfreq`, `window_seconds`, `overlap` and `nfft` affect only `relative_power` and `absolute_power`, which retain the earlier Hamming procedure. The legacy fields `rest_features_aperiodic_fmin/fmax` do not set the fit range in selection mode.
 
-`fooof|offset` e `fooof|exponent` conservano chiavi e aggregazione: media
-aritmetica dei parametri dei canali con fit valido. L'offset è in
-**log10(V²/Hz)**. I singoli fit sono in
-`rest_results["diagnostics"]["spectral"]["channels"]`, con alias
-`intercept=offset`, `slope=exponent`, `fiterror=error`, `r2=r_squared` e
-`n_resonances=n_peaks`. `slope` indica il parametro `exponent` del modello,
-non il coefficiente negativo della retta in log-log.
-I picchi periodici derivano dallo stesso fit; per ogni banda si riassume
-il picco dominante dei canali che ne hanno uno. Un picco assente rimane `None`.
+The keys `fooof|offset` and `fooof|exponent` retain their original aggregation, the arithmetic mean across channels with valid fits. Offset is in **log10(V²/Hz)**. Individual fits are in `rest_results["diagnostics"]["spectral"]["channels"]`. The aliases are `intercept=offset`, `slope=exponent`, `fiterror=error`, `r2=r_squared` and `n_resonances=n_peaks`. The `slope` field represents the model's `exponent` parameter. The fitted straight line in log–log space has the opposite sign. Periodic peaks come from the same fit. Within each band, only channels with a detected peak contribute their dominant peak to the summary. An absent peak remains `None`.
 
-`corrected_power` sottrae il modello aperiodico dalla medesima PSD nativa,
-quindi converte in µV²/Hz per l'integrazione nelle bande. Il risultato è
-in **µV²** e può essere negativo, senza clipping a zero.
-La delta 1–4 Hz non è interamente coperta dal fit 4–40 Hz: le sue quattro
-feature FOOOF (`corrected_power`, `peak_cf`, `peak_pw`, `peak_bw`) restano
-**`None` con il motivo nelle diagnostiche**, senza estrapolazione.
-Potenza relativa e assoluta delta mantengono il proprio calcolo separato.
-Il pannello conserva le **56** chiavi iniziali, ma non garantisce 56 valori
-non mancanti. Anche picchi assenti e fit falliti possono produrre mancanti.
-Errori di fit, R² e numero di canali sono registrati, senza soglia automatica su R².
+`corrected_power` subtracts the aperiodic model from the same native PSD, then converts the result to µV²/Hz for integration over each band. The output is in **µV²**. Negative values are retained. The 4–40 Hz fit does not fully cover the 1–4 Hz delta band. Its four FOOOF features (`corrected_power`, `peak_cf`, `peak_pw` and `peak_bw`) remain **`None` with the reason in the diagnostics**. No extrapolation is performed. Relative and absolute delta power retain separate calculations. The panel retains the original **56 keys** even when some values are missing. Absent peaks and failed fits can also produce missing values. Diagnostics record fit errors, R² and channel counts without applying an automatic R² threshold.
 
-Con `save=True`, un calcolo FOOOF produce anche
-`5.Extra/FE/<sub>_REST_fooof_channels.csv`, con colonne `channel`,
-`channel_index`, `intercept`, `slope`, `fiterror`, `r2`, `n_resonances`,
-`status` e `reason`. Il percorso è in `rest_results["files"]["fooof_channels_csv"]`
-e nel campo `REST_fooof_channels_csv` del JSON dei parametri.
-Questi dettagli non aggiungono feature scalari. I metadati in
-`rest_results["diagnostics"]["spectral"]["fooof"]` includono range effettivo,
-unità, `welch.nperseg`, `nfft`, numero di finestre, griglia e tratti usati/esclusi.
+With `save=True`, a FOOOF calculation also writes `5.Extra/FE/<sub>_REST_fooof_channels.csv`. The columns are `channel`, `channel_index`, `intercept`, `slope`, `fiterror`, `r2`, `n_resonances`, `status` and `reason`. The path is recorded in `rest_results["files"]["fooof_channels_csv"]` and the `REST_fooof_channels_csv` field of the parameters JSON. These details add no scalar features. Metadata in `rest_results["diagnostics"]["spectral"]["fooof"]` include the effective fit range, units, `welch.nperseg`, `nfft`, window count, frequency grid and included and excluded segments.
 
-Il default REST **non è equivalente al TEP**. Il TEP post hoc con fit 4–40 Hz
-usa una finestra lunga quanto la singola epoca (circa 0,8 s), non 4 s:
-lo stesso intervallo del fit non rende uguali risoluzione e segnale di ingresso.
-La procedura TEP del notebook, con Welch 1024 campioni e fit completo,
-resta a sua volta distinta e non viene modificata.
+The REST and TEP defaults **use different input windows**. A post hoc TEP fit over 4–40 Hz uses a window spanning one epoch (about 0.8 s). Matching the fit range still leaves different input signals and frequency resolutions. The TEP notebook's separate procedure uses 1024-sample Welch windows and the full fit range. It remains unchanged.
 
-Per riprodurre esplicitamente quest'ultima ricetta storica:
+Use both settings below to reproduce that historical TEP procedure explicitly.
 
 ```python
 feature_options = {
@@ -225,46 +138,18 @@ feature_options = {
 }
 ```
 
-Solo con **entrambi** i valori `None`, il metodo è `fooof-tep-1.0` e
-`equivalent_to_tep=True`: Welch 1024 campioni sui tratti puliti concatenati,
-con il fallback corto di SciPy, e fit completo delle frequenze positive.
-La dichiarazione di equivalenza riguarda algoritmo e configurazione sullo
-stesso identico input; REST spontaneo, epoche TEP e aggregazioni per canale
-restano differenti. Un solo `None` non attiva questa equivalenza.
+Only when **both** values are `None` does the method become `fooof-tep-1.0` with `equivalent_to_tep=True`. This procedure uses 1024-sample Welch windows on concatenated clean segments, SciPy's fallback for short inputs and a fit over all positive frequencies. Equivalence applies to the algorithm and configuration given identical input. Spontaneous REST data, TEP epochs and channel-level aggregation remain different. Setting just one option to `None` does not activate this mode.
 
-La versione 1.5 usava per default questa ricetta completa; il precedente
-FOOOF REST a 128 Hz, fit 1–40 Hz e PSD in µV²/Hz era un ulteriore metodo storico.
-Il cambio di unità da µV²/Hz a V²/Hz riduce l'offset di 12 a parità di spettro
-e fit, ma non ricostruisce i cambi di PSD, finestre e range. Per confronti
-omogenei occorre riestrarre i soggetti con la stessa versione/configurazione.
-PCIst resta `rest-pcist-3.2`; liste e flag del notebook sono invariati.
+Version 1.5 used that full-range procedure by default. A still earlier REST method used 128 Hz, a 1–40 Hz fit and PSD in µV²/Hz. Converting from µV²/Hz to V²/Hz reduces the offset by 12 for an otherwise identical spectrum and fit. The unit conversion cannot account for changes in PSD estimates, windows or fit range. For comparable results, repeat extraction for every participant with the same version and configuration. PCIst remains at `rest-pcist-3.2`, with the same notebook lists and flags.
 
-## REST-PCIst: medie di trial, baseline primaria e sweep
+## REST PCIst trial averages, primary baseline and sweep
 
-L'aggiornamento del **09/12/2026** usa `common/tmspath_pcist.py` per condividere tra
-REST e TEP la griglia delle baseline entro i limiti richiesti. Le due pipeline
-leggono le stesse chiavi `pcist_*` e chiamano separatamente lo stesso core
-originale `calc_PCIst`. Il notebook corrente fissa **100 trial per media e
-100 repliche**; questo numero di trial resta indipendente dal numero di
-trial TEP. Il core riceve la matrice canali × tempo della media di ciascuna
-replica, sulla quale vengono eseguiti due calcoli distinti:
+The **9 December 2026** update introduced `common/tmspath_pcist.py` so REST and TEP share the logic for constructing a baseline grid within the requested limits. Both pipelines read the same `pcist_*` keys and call the original `calc_PCIst` core separately. The notebook uses **100 trials per average and 100 replicates**. The number of REST trials is independent of the TEP trial count. The core receives the channels × time matrix of each replicate average for two calculations.
 
-1. **Primario:** un PCIst con baseline fissa. `rest_pcist|mean` e
-   `rest_pcist|std` sono rispettivamente **media aritmetica e deviazione standard
-   campionaria (SD)** dei risultati primari validi delle 100 medie. La SD usa
-   `ddof=1`, cioè il divisore `n_validi - 1`, e richiede almeno due repliche
-   valide. Con una sola replica, la media resta disponibile, la SD è `None`
-   e il gruppo ha stato `partial`. Ogni PCIst è calcolato sulla media di 100 trial.
-2. **Sweep:** un PCIst per ciascuna baseline della griglia. Per ogni replica si
-   conservano le righe dello sweep, la mediana e l'IQR dei valori validi.
-   Il riepilogo tra repliche calcola **media aritmetica e SD campionaria della distribuzione delle
-   mediane dello sweep delle singole medie**. Gli IQR delle singole repliche restano
-   nei rispettivi dettagli. La mediana delle sei baseline dentro ogni replica
-   è mantenuta. Anche questa SD usa `ddof=1` e resta non disponibile con meno
-   di due mediane valide. Queste statistiche sono separate dalla media e dalla SD primarie e non
-   aggiungono colonne alle **56 feature**.
+1. **Primary PCIst.** A fixed baseline yields one PCIst value for each average of 100 trials. Across the 100 averages, `rest_pcist|mean` and `rest_pcist|std` are the **arithmetic mean and sample standard deviation (SD)** of valid primary results. The SD uses `ddof=1`, with divisor `n_valid - 1`, and requires at least two valid replicates. With one valid replicate the mean is available, the SD is `None` and the group status is `partial`.
+2. **Baseline sweep.** The core estimates PCIst for each baseline on the grid. For each replicate the diagnostics retain the sweep rows, median and interquartile range (IQR) of valid values across the six baselines. Across replicates, the summary reports the **arithmetic mean and sample SD of the replicate medians**. Individual IQRs remain in the replicate details. This SD also uses `ddof=1` and is unavailable with fewer than two valid medians. Sweep statistics are separate from the primary mean and SD and add no columns to the **56-feature panel**.
 
-I parametri condivisi in `json_data` sono:
+The following example sets the shared parameters in `json_data`.
 
 ```python
 json_data.update({
@@ -287,102 +172,54 @@ feature_options = {
 }
 ```
 
-Con questi valori, lo sweep termina sempre a −10 ms e usa inizi a −60,
-−110, −160, −210, −260 e −300 ms. La griglia include il limite −300 ms
-senza oltrepassarlo a −310 ms. `pcist_baseline_sweep=False` disabilita
-soltanto lo sweep; il calcolo primario resta attivo se `rest_pcist` è nella lista.
+With these settings, every sweep baseline ends at −10 ms. The start times are −60, −110, −160, −210, −260 and −300 ms. The grid includes the −300 ms limit and stops before −310 ms. Setting `pcist_baseline_sweep=False` disables the sweep only. The primary calculation remains active if the list includes `rest_pcist`.
 
-Il PCIst usa la frequenza di campionamento del `Raw` REST finale, senza
-ricampionamento a 256 Hz. I limiti dei trial vengono da
-`epochs_timewindow_min/max` in `json_data`, in secondi. Nel notebook corrente
-sono −0,4 e +0,4 s: i campioni vanno da `round(-0.4 * Fs)` a
-`round(0.4 * Fs)`, estremi inclusi, con zero sulla griglia. I canali già
-interpolati nel segnale finale sono mantenuti. I canali ancora marcati in
-`raw.info["bads"]` sono esclusi e, se presenti, il riferimento medio viene
-ricalcolato sui rimanenti; altrimenti si conserva il riferimento finale.
-Gli elenchi storici di canali bad nel JSON non rimuovono quelli già interpolati.
-Il segnale mantiene le unità in volt.
-Il core alla frequenza finale può richiedere più tempo e RAM, soprattutto
-a frequenze elevate e con lo sweep attivo.
+PCIst uses the sampling rate of the final REST `Raw` without resampling to 256 Hz. Trial limits come from `epochs_timewindow_min/max` in `json_data`, in seconds. With the notebook settings of −0.4 and +0.4 s, the sample indices run from `round(-0.4 * Fs)` to `round(0.4 * Fs)`, including both endpoints and zero. This mode retains channels already interpolated in the final signal. Channels still listed in `raw.info["bads"]` are excluded. When any are excluded, the average reference is recomputed over the remaining channels. Otherwise, the final reference is preserved. Historical bad-channel lists in the JSON do not remove previously interpolated channels. The signal remains in volts. Using the final sampling rate can increase runtime and memory requirements, particularly at high sampling rates with the sweep enabled.
 
-La media viene centrata sull'intervallo definito da `baseline_cor_tmin/max`
-in `json_data`, in secondi: nel notebook corrente [−150, 0] ms, inclusivo
-secondo la convenzione MNE. Questa preparazione è distinta da `pcist_baseline_corr`,
-che controlla la correzione aggiuntiva nel core; le maschere del core PCIst
-mantengono la loro convenzione con estremo destro escluso.
+Each average is centered over the interval specified in seconds by `baseline_cor_tmin/max` in `json_data`. The current notebook uses [−150, 0] ms, including both endpoints under the MNE convention. The flag `pcist_baseline_corr` controls an additional correction inside the core. The core's time masks exclude the right endpoint.
 
-`feature_options["temporal"]` usa `pcist_windows=100` trial per media,
-`pcist_replicates=100` medie, `pcist_seed=42` e `pcist_max_level=2`.
-L'API accetta altri interi positivi per trial e repliche, ma il notebook
-scientifico corrente imposta entrambi a 100. Ogni replica richiede esattamente
-il numero di trial richiesto: una selezione incompleta resta non disponibile.
-Il campionamento preferisce trial disgiunti distribuiti sul segnale e usa
-offset diadici quando necessario; semi per replica, finestre e sovrapposizioni
-sono registrati nelle diagnostiche. Le repliche possono riusare trial o
-interi insiemi di trial; il numero di insiemi distinti è registrato e non
-si assume indipendenza fra repliche. Una media esattamente nulla per
-cancellazione dei trial conserva il PCIst zero valido restituito dal core.
-Errori di calcolo e risultati non finiti restano mancanti.
+`feature_options["temporal"]` uses `pcist_windows=100` trials per average, `pcist_replicates=100` averages, `pcist_seed=42` and `pcist_max_level=2`. The API accepts other positive integers for the trial and replicate counts. The scientific notebook sets both to 100. A replicate needs exactly the requested number of trials. An incomplete selection remains unavailable.
 
-I risultati dello sweep sono in
-`rest_results["diagnostics"]["temporal"]["groups"]["rest_pcist"]["baseline_sweep"]`,
-con dettagli per ogni replica nella lista diagnostica `replicates`:
+Sampling prioritizes disjoint trials distributed over the signal and uses dyadic offsets when needed. Diagnostics record the seed, windows and overlaps for each replicate. Replicates may reuse individual trials or entire trial sets. The procedure records the number of distinct sets and assumes no independence between replicates. If trial cancellation produces an exactly zero average, the core's valid zero PCIst result is retained. Calculation errors and nonfinite results remain missing.
+
+Sweep results are in `rest_results["diagnostics"]["temporal"]["groups"]["rest_pcist"]["baseline_sweep"]`. The diagnostic list `replicates` contains details for each replicate.
 
 ```python
 pcist_diagnostics = rest_results["diagnostics"]["temporal"]["groups"]["rest_pcist"]
 baseline_sweep = pcist_diagnostics["baseline_sweep"]
-sweep_mean = baseline_sweep["mean"]     # Media aritmetica delle mediane delle singole repliche.
-sweep_std = baseline_sweep["std"]       # SD campionaria di quelle stesse mediane, ddof=1.
+sweep_mean = baseline_sweep["mean"]     # Arithmetic mean of the replicate medians.
+sweep_std = baseline_sweep["std"]       # Sample SD of the same medians, ddof=1.
 ```
 
-Il CSV delle feature esporta `rest_pcist|mean` e `rest_pcist|std`; il JSON
-conserva anche lo sweep. Nei metadati, `method_version` è `rest-selected-1.6`
-per il risultato globale e `rest-pcist-3.2` nel gruppo diagnostico `rest_pcist`.
-`std_ddof=1` è registrato nel gruppo e nel riepilogo esterno dello sweep.
-La versione 3.2 conserva la media aritmetica e sostituisce con la SD campionaria
-il precedente IQR tra repliche, senza mantenere un alias della vecchia chiave.
-I riepiloghi della dispersione delle due versioni descrivono statistiche diverse.
-I risultati precedenti su finestre singole non sono automaticamente
-confrontabili con quelli su medie di trial: cambiano il segnale di ingresso
-del core e il significato delle due feature PCIst. Per analisi omogenee occorre
-rieseguire l'estrazione con la stessa versione e configurazione per i soggetti.
+The feature CSV exports `rest_pcist|mean` and `rest_pcist|std`. The JSON also retains the sweep. The metadata field `method_version` is `rest-selected-1.6` for the overall result and `rest-pcist-3.2` for the `rest_pcist` diagnostic group. Both the group and the outer sweep summary record `std_ddof=1`.
 
-## Risultati
+Version 3.2 retains the arithmetic mean and replaces the previous between-replicate IQR with the sample SD. There is no alias for the old key. The two versions measure dispersion differently. Earlier results from single windows also have a different core input and interpretation from results on trial averages. To compare participants consistently, repeat extraction for all participants with the same version and configuration.
 
-- `rest_results["metrics"]`: dizionario dei valori per soggetto, con chiavi
-  esplicite per misura, banda e riferimento.
-- `rest_results["diagnostics"]`: configurazione, controlli e motivi dei mancanti.
-- `save=True`: salva `<sub>_REST_selected_features_summary.json` e
-  `<sub>_REST_selected_features.csv` in `5.Extra/FE` e registra i risultati
-  nel JSON dei parametri. Se FOOOF è eseguito, salva anche il CSV dei fit per canale.
-- `save=False`: restituisce i risultati in memoria senza scrivere file.
+## Outputs
 
-L'estrazione lavora su copie del segnale ricevuto e non dipende dalle cartelle
-di lavoro delle analisi precedenti.
+- `rest_results["metrics"]` contains a dictionary of participant-level values with explicit keys for the measure, band and reference.
+- `rest_results["diagnostics"]` contains the configuration, quality checks and reasons for missing values.
+- `save=True` writes `<sub>_REST_selected_features_summary.json` and `<sub>_REST_selected_features.csv` in `5.Extra/FE` and records results in the parameters JSON. A FOOOF run also saves a CSV of channel-level fits.
+- `save=False` returns the results in memory without writing files.
 
-## Provenienza e verifiche
+Extraction works on copies of the input signal and is independent of working folders from earlier analyses.
 
-Le implementazioni riprendono questi script della workspace di analisi
-`ChatGPT/TMSpath` (indicati per tracciabilita, senza importarli a runtime):
+## Provenance and checks
 
-- `work/rest_current_20261119/compute.py`: spettro, Lempel-Ziv e GC/TRGC.
-- `work/rest_reviewed_<subject>_20261112/compute.py`: bande e integrazione della potenza.
-- `work/analysis_dashboard/connectivity_compute.py`: ROI, finestre, riferimenti,
-  connettivita e aggregazione PSI.
-- `work/rest_temporal_features_20261120/temporal.py`: sei metriche temporali.
-- `work/rest_microstates_20261120/microstates.py`, `prepare_subject`:
-  preparazione del segnale per quelle sei metriche.
-- `work/rest_pcist_pilot_20261119/pcist_windows.py`: campionamento e REST-PCIst.
+The implementations draw on the following scripts from the `ChatGPT/TMSpath` analysis workspace. The paths document provenance only. The pipeline does not import these scripts at runtime.
 
-Da questo repository, con le dipendenze scientifiche installate, i test sintetici
-si eseguono con:
+- `work/rest_current_20261119/compute.py` covers the spectrum, Lempel–Ziv complexity and GC/TRGC.
+- `work/rest_reviewed_<subject>_20261112/compute.py` covers band definitions and power integration.
+- `work/analysis_dashboard/connectivity_compute.py` covers ROIs, windows, references, connectivity and PSI aggregation.
+- `work/rest_temporal_features_20261120/temporal.py` contains six temporal measures.
+- `prepare_subject` in `work/rest_microstates_20261120/microstates.py` prepares the signal for those six measures.
+- `work/rest_pcist_pilot_20261119/pcist_windows.py` covers sampling and REST PCIst.
+
+From the repository root, with the scientific dependencies installed, run the synthetic tests below.
 
 ```bash
 python -m unittest discover -s scripts/tests -p "test_rest_selected_*.py" -v
 python -m unittest discover -s scripts/tests -p "test_rest_fooof_*.py" -v
 ```
 
-I test verificano selezione, salvataggi, formule, conteggi, annotazioni BAD/EDGE
-e conservazione del segnale in ingresso. I test FOOOF verificano inoltre
-ponderazione delle finestre, separazione dei tratti e modalità legacy esplicita.
-Non eseguono l'elaborazione dei soggetti.
+These tests check selection, saved outputs, formulas, counts, BAD/EDGE annotations and preservation of the input signal. The FOOOF tests also verify window weighting, separation of segments and explicit legacy mode. The tests use no participant recordings.

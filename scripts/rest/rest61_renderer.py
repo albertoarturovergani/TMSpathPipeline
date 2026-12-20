@@ -22,23 +22,23 @@ PAIRS = (("AF3", "AF4"), ("F7", "F8"), ("F3", "F4"), ("FC5", "FC6"), ("FC1", "FC
 MID = ("Fpz", "Fz", "Cz", "Pz", "Oz")
 INK, GRAY, LINE = "#142f44", "#465f72", "#d4dfe6"
 BLUE, ORANGE, WARN, OK = "#006ba8", "#cf5008", "#944006", "#166354"
-SIDES = (("SX", "Sinistra", BLUE, "o"), ("DX", "Destra", ORANGE, "D"))
+SIDES = (("SX", "Left", BLUE, "o"), ("DX", "Right", ORANGE, "D"))
 
 
 def validate_lateral(data):
     sid = data["id"]
     reps = sorted(data["replicates"], key=lambda r: r["replica_id"])
     if [r["replica_id"] for r in reps] != list(range(1, 101)):
-        raise ValueError(f"{sid} · le 100 repliche appaiate sono incomplete")
+        raise ValueError(f"{sid} · Expected 100 complete paired replicates")
     nums = {}
     for side, *_ in SIDES:
         values = [r[side]["value"] for r in reps]
         if not all(math.isfinite(x) and x >= 0 for x in values):
-            raise ValueError(f"{sid} · valore PCIst non valido")
+            raise ValueError(f"{sid} · Invalid PCIst value")
         for suffix, fn in (("mean", fmean), ("std", stdev)):
             if not math.isclose(fn(values), data["metrics"][f"rest_pcist|{side.lower()}|{suffix}"],
                                 rel_tol=1e-12, abs_tol=1e-12):
-                raise ValueError(f"{sid} · riepilogo {side} non coerente")
+                raise ValueError(f"{sid} · Inconsistent PCIst summary for {side}")
         nums[side] = values
     good, bad = set(data["source_channels"]), set(data["excluded_bad"])
     selected = [list(pair) for pair in PAIRS if set(pair) <= good]
@@ -48,12 +48,12 @@ def validate_lateral(data):
             set(data["excluded_midline"]) != good & set(MID) or
             set(data["excluded_missing_partner"]) != good - lateral - set(MID) or
             any(data["channels"][side] != [p[i] for p in selected] for i, (side, *_) in enumerate(SIDES))):
-        raise ValueError(f"{sid} · controllare l'elenco dei canali")
+        raise ValueError(f"{sid} · Check the channel list")
     return nums
 
 
 def dec(value):
-    return f"{value:.3f}".replace(".", ",")
+    return f"{value:.3f}"
 
 
 
@@ -62,11 +62,11 @@ def exact_value(actual, saved, label):
 
 
 def signed(value):
-    return f"{value:+.3f}".replace(".", ",").replace("-", "−")
+    return f"{value:+.3f}".replace("-", "−")
 
 
 def dec3(value):
-    return f"{value:.3f}".replace(".", ",")
+    return f"{value:.3f}"
 
 
 def draw_sides(d, values, path, details):
@@ -88,21 +88,21 @@ def draw_sides(d, values, path, details):
         fig.add_artist(Line2D([x], [y], marker=mark, ms=size, markeredgecolor="white",
                               markeredgewidth=.4, transform=fig.transFigure, color=color))
 
-    label(.04, .936, "PCIst a riposo per lato dello scalpo", 23, bold=True)
+    label(.04, .936, "Resting-state PCIst by scalp hemisphere", 23, bold=True)
     label(.96, .936, d["id"], 22, bold=True, align="right")
-    label(.04, .878, "Ogni replica usa le stesse 100 epoche su entrambi i lati.", 12, GRAY)
-    label(.535, .878, "PCIst globale", 12, GRAY)
+    label(.04, .878, "Each replicate uses the same 100 epochs on both sides.", 12, GRAY)
+    label(.535, .878, "Global PCIst", 12, GRAY)
     label(.646, .878, dec(details['global_mean']), 15, INK, True)
-    label(.746, .878, "Δ  SX − DX", 12, GRAY)
+    label(.746, .878, "Δ  Left − Right", 12, GRAY)
     label(.851, .878, signed(details['sx_minus_dx']), 15, INK, True)
     line(.04, .838, .96, .838, INK, 1.15)
     line(.676, .798, .676, .056)
     for x, (side, name, color, mark) in zip((.048, .359), SIDES):
         marker(x, .777, mark, color, 9 if side == "SX" else 7.5)
-        label(x + .014, .777, f"{side}   {name}", 14, color, True)
-        label(x + .014, .729, "Media", 11.5, GRAY)
+        label(x + .014, .777, name, 14, color, True)
+        label(x + .014, .729, "Mean", 11.5, GRAY)
         label(x + .065, .729, dec(fmean(values[side])), 15.5, INK, True)
-        label(x + .144, .729, "DS", 11.5, GRAY)
+        label(x + .144, .729, "SD", 11.5, GRAY)
         label(x + .174, .729, dec(stdev(values[side])), 15.5, INK, True)
 
     # Show each paired sample once and preserve the same y scale across the two blocks.
@@ -131,26 +131,26 @@ def draw_sides(d, values, path, details):
             pos = [i + sign * .235 if tie else i for i, tie in zip(ids, tied)]
             ax.scatter(pos, vals, color=color, s=35 if sign < 0 else 28, marker=mark,
                        linewidths=.5, edgecolors="white", zorder=3)
-    label(.368, .085, "Numero della replica", 11.5, INK, True, "center")
-    label(.04, .036, "I segmenti uniscono i due valori della stessa replica. DS indica la deviazione standard campionaria.", 10, GRAY)
+    label(.368, .085, "Replicate number", 11.5, INK, True, "center")
+    label(.04, .036, "Lines connect left and right values from the same replicate. SD denotes the sample standard deviation.", 10, GRAY)
 
     # The status refers to the pair. If one channel is bad the unaffected partner is also omitted.
     good, bad = set(d["source_channels"]), set(d["excluded_bad"])
-    label(.702, .777, "Coppie omologhe", 14.5, bold=True)
-    label(.96, .777, f"{len(d['pairs'])} su {len(PAIRS)}", 12, GRAY, True, "right")
-    label(.717, .717, "SX", 10.5, BLUE, True)
-    label(.771, .717, "DX", 10.5, ORANGE, True)
-    label(.826, .717, "Stato della coppia", 10.5, GRAY, True)
+    label(.702, .777, "Homologous pairs", 14.5, bold=True)
+    label(.96, .777, f"{len(d['pairs'])} of {len(PAIRS)}", 12, GRAY, True, "right")
+    label(.717, .717, "Left", 10.5, BLUE, True)
+    label(.771, .717, "Right", 10.5, ORANGE, True)
+    label(.826, .717, "Pair status", 10.5, GRAY, True)
     step = .0398
     for i, pair in enumerate(PAIRS):
         y = .676 - i * step
         excluded = [c for c in pair if c not in good]
         if excluded:
-            reason = "entrambi bad" if len(excluded) == 2 and set(excluded) <= bad else ", ".join(
-                c + (" bad" if c in bad else " assente") for c in excluded)
-            status = "Esclusa · " + reason
+            reason = "both bad" if len(excluded) == 2 and set(excluded) <= bad else ", ".join(
+                c + (" bad" if c in bad else " missing") for c in excluded)
+            status = "Excluded · " + reason
         else:
-            status = "Inclusa"
+            status = "Included"
         if excluded or i % 2 == 0:
             fig.add_artist(Rectangle((.702, y - step / 2), .258, step, transform=fig.transFigure,
                                      color="#fff0df" if excluded else "#f2f6f7", lw=0))
@@ -158,10 +158,10 @@ def draw_sides(d, values, path, details):
             label(x, y, channel, 11, WARN if channel in excluded else INK, True)
         label(.826, y, status, 10.3 if len(status) < 24 else 8.8, WARN if excluded else OK, bool(excluded))
     line(.702, .158, .96, .158)
-    label(.702, .122, "Canali mediani esclusi", 11.3, bold=True)
-    mid = [c + (" (bad)" if c in bad else " (assente)" if c not in good else "") for c in MID]
+    label(.702, .122, "Excluded midline channels", 11.3, bold=True)
+    mid = [c + (" (bad)" if c in bad else " (missing)" if c not in good else "") for c in MID]
     label(.702, .082, "  ·  ".join(mid), 10.3, GRAY)
-    label(.702, .036, "Si usano solo coppie complete.", 10, GRAY)
+    label(.702, .036, "Only complete pairs are included.", 10, GRAY)
 
     # Keep unusually long status labels within the right margin at the export resolution.
     renderer = canvas.get_renderer()
@@ -170,7 +170,7 @@ def draw_sides(d, values, path, details):
         maxw = .970 * fig.bbox.width - box.x0
         if box.width > maxw:
             txt.set_fontsize(txt.get_fontsize() * maxw / box.width)
-    canvas.print_png(path, metadata={"Title": f"PCIst a riposo · {d['id']}", "Measures": json.dumps(details)})
+    canvas.print_png(path, metadata={"Title": f"Resting-state PCIst · {d['id']}", "Measures": json.dumps(details)})
     fig.clear()
 
 
@@ -229,60 +229,60 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
     FigureCanvasAgg(fig)
     grid = fig.add_gridspec(4, 3, left=.055, right=.975, bottom=.122, top=.812,
                            wspace=.30, hspace=.65, height_ratios=[1.0, 1.0, 1.0, .87])
-    fig.text(.055, .965, f'{title_id}   |   REST   ·   Spettro e complessità', fontsize=21, weight='bold', color=INK)
-    fig.text(.975, .966, 'EEG a riposo   ·   61 misure', ha='right', color=GRAY, fontsize=12)
-    fig.text(.055, .941, 'Spettro e decoding', fontsize=11, weight='bold', color=INK)
-    fig.text(.210, .941, 'FOOOF 1–40 Hz a 128 Hz   ·   Hamming 4 s   ·   Sovrapposizione 50%', fontsize=11, color=GRAY)
-    fig.text(.975, .941, 'FFT 1.024 punti   ·   Passo 0,125 Hz', fontsize=11, ha='right', color=GRAY)
+    fig.text(.055, .965, f'{title_id}   |   REST   ·   Spectrum and complexity', fontsize=21, weight='bold', color=INK)
+    fig.text(.975, .966, 'Resting-state EEG   ·   61 measures', ha='right', color=GRAY, fontsize=12)
+    fig.text(.055, .941, 'Spectral analysis', fontsize=11, weight='bold', color=INK)
+    fig.text(.210, .941, 'FOOOF fit at 1–40 Hz   ·   Sampling rate 128 Hz   ·   4 s Hamming windows   ·   50% overlap', fontsize=11, color=GRAY)
+    fig.text(.975, .941, '1,024-point FFT   ·   0.125 Hz spacing', fontsize=11, ha='right', color=GRAY)
     fig.add_artist(Line2D([.055, .975], [.925, .925], transform=fig.transFigure, lw=1.1, color=INK))
     for col, (name, key, color, caption) in enumerate((
-        ('PCIst globale', 'global_mean', INK, f"{measures['global_channels']} canali validi"),
-        ('PCIst sinistro  ·  SX', 'sx_mean', BLUE, f"{measures['pairs']} canali sinistri"),
-        ('PCIst destro  ·  DX', 'dx_mean', ORANGE, f"{measures['pairs']} canali destri"),
-        ('Δ  SX − DX', 'sx_minus_dx', '#654686', 'Differenza delle medie'))):
+        ('Global PCIst', 'global_mean', INK, f"{measures['global_channels']} valid channels"),
+        ('Left PCIst', 'sx_mean', BLUE, f"{measures['pairs']} left channels"),
+        ('Right PCIst', 'dx_mean', ORANGE, f"{measures['pairs']} right channels"),
+        ('Δ  Left − Right', 'sx_minus_dx', '#654686', 'Difference between means'))):
         x0 = .055 + .236 * col
         fig.text(x0, .902, name, color=color, fontsize=12, weight='bold')
         fig.text(x0, .867, signed(measures[key]) if col == 3 else dec3(measures[key]),
                  color=color, fontsize=25, weight='bold')
-        sub = caption if col == 3 else caption + "   ·   DS " + dec3(measures[key.replace('_mean', '_sd')])
+        sub = caption if col == 3 else caption + "   ·   SD " + dec3(measures[key.replace('_mean', '_sd')])
         fig.text(x0, .850, sub, color=GRAY, fontsize=10.4)
     fig.add_artist(Line2D([.055, .975], [.839, .839], transform=fig.transFigure, color=LINE, lw=.9))
 
     def heading(ax, letter, title):
         ax.set_title(letter+'  '+title, loc='left', pad=11)
 
-    def no_data(ax, text='NA — dati non disponibili'):
+    def no_data(ax, text='No data available'):
         ax.text(.5, .5, text, transform=ax.transAxes, ha='center', va='center', color=gray)
 
     # Main panel preserves the meaning of historical REST_final_spectral_summary_psd_unit.
-    ax = fig.add_subplot(grid[0, :2]);heading(ax, 'A', f'Spettro relativo al fondo aperiodico — fit {fit_label}')
+    ax = fig.add_subplot(grid[0, :2]);heading(ax, 'A', f'Spectrum relative to the aperiodic background ({fit_label} fit)')
     if fits:
         relative_db = 10*np.log10(psd[fits]/aperiodic[fits])
         for curve in relative_db:
             ax.plot(frequencies, curve, color=blue, alpha=.09, linewidth=.55)
         low, high = np.percentile(relative_db, [25, 75], axis=0)
-        ax.fill_between(frequencies, low, high, color=blue, alpha=.14, label='IQR tra canali')
-        ax.plot(frequencies, relative_db.mean(axis=0), color=blue, linewidth=2, label='Media tra canali')
+        ax.fill_between(frequencies, low, high, color=blue, alpha=.14, label='IQR across channels')
+        ax.plot(frequencies, relative_db.mean(axis=0), color=blue, linewidth=2, label='Mean across channels')
         ax.legend(loc='upper right', frameon=False, ncol=2)
     else:
-        no_data(ax, 'NA — nessun modello aperiodico valido')
+        no_data(ax, 'No valid aperiodic fit')
     ax.axhline(0, color='#38434b', linewidth=.8, linestyle='--')
-    ax.set(xlim=(1, 40), xlabel='Frequenza [Hz]', ylabel='PSD rispetto al fondo [dB]')
+    ax.set(xlim=(1, 40), xlabel='Frequency [Hz]', ylabel='PSD relative to background [dB]')
     bottom, top = ax.get_ylim()
     ax.set_ylim(bottom, top + .17*(top-bottom))
-    ax.text(.01, .96, '10 log₁₀(PSD / fondo aperiodico) per canale', transform=ax.transAxes,
+    ax.text(.01, .96, '10 log₁₀(PSD / aperiodic background) per channel', transform=ax.transAxes,
             va='top', color=gray, fontsize=9)
 
-    ax = fig.add_subplot(grid[0, 2]);heading(ax, 'B', 'PSD e componente aperiodica')
+    ax = fig.add_subplot(grid[0, 2]);heading(ax, 'B', 'PSD and aperiodic component')
     if fits:
-        ax.semilogy(frequencies, psd[fits].mean(axis=0), color=blue, linewidth=1.8, label='PSD grezza')
-        ax.semilogy(frequencies, aperiodic[fits].mean(axis=0), color=orange, linewidth=1.8, label='Fondo aperiodico')
+        ax.semilogy(frequencies, psd[fits].mean(axis=0), color=blue, linewidth=1.8, label='Raw PSD')
+        ax.semilogy(frequencies, aperiodic[fits].mean(axis=0), color=orange, linewidth=1.8, label='Aperiodic background')
         ax.legend(frameon=False, fontsize=9)
     else:
         no_data(ax)
-    ax.set(xlim=(1, 40), xlabel='Frequenza [Hz]', ylabel='PSD [µV²/Hz] · scala log')
+    ax.set(xlim=(1, 40), xlabel='Frequency [Hz]', ylabel='PSD [µV²/Hz] · log scale')
 
-    ax = fig.add_subplot(grid[1, 0]);heading(ax, 'C', 'Differenza lineare PSD − aperiodica')
+    ax = fig.add_subplot(grid[1, 0]);heading(ax, 'C', 'PSD minus aperiodic background')
     if fits:
         corrected = (psd[fits]-aperiodic[fits]).mean(axis=0)
         ax.plot(frequencies, corrected, color=teal, linewidth=1.8)
@@ -290,15 +290,15 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
     else:
         no_data(ax)
     ax.axhline(0, color=gray, linewidth=.8, linestyle='--')
-    ax.set(xlim=(1, 40), xlabel='Frequenza [Hz]', ylabel='Differenza di PSD [µV²/Hz]')
+    ax.set(xlim=(1, 40), xlabel='Frequency [Hz]', ylabel='PSD difference [µV²/Hz]')
     bottom, top = ax.get_ylim()
     ax.set_ylim(bottom, top + .16*(top-bottom))
-    ax.text(.01, .96, 'Media fra canali, inclusi i valori negativi', transform=ax.transAxes, va='top', fontsize=8.5, color=gray)
+    ax.text(.01, .96, 'Channel mean including negative values', transform=ax.transAxes, va='top', fontsize=8.5, color=gray)
 
     subgrid = grid[1, 1].subgridspec(1, 2, wspace=.48)
-    for column, key, label, color in [(0, 'exponent', 'Esponente', blue), (1, 'offset', 'Offset', purple)]:
+    for column, key, label, color in [(0, 'exponent', 'Exponent', blue), (1, 'offset', 'Offset', purple)]:
         ax = fig.add_subplot(subgrid[0, column])
-        heading(ax, 'D' if column == 0 else '', label+' per canale')
+        heading(ax, 'D' if column == 0 else '', label+' by channel')
         channel_values = np.asarray([q['channels'][i][key] for i in fits], dtype=float)
         if len(channel_values):
             ax.hist(channel_values, bins=min(9, max(3, int(np.sqrt(len(channel_values))))),
@@ -306,11 +306,11 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
             mean = metrics['fooof|'+key]
             ax.set_ylim(0, ax.get_ylim()[1] * 1.18)
             ax.axvline(mean, color='#333333', linestyle='--', linewidth=1.2, ymax=.84)
-            ax.text(.5, .96, f'Media {mean:.4f}', transform=ax.transAxes, ha='center', va='top', fontsize=9)
+            ax.text(.5, .96, f'Mean {mean:.4f}', transform=ax.transAxes, ha='center', va='top', fontsize=9)
         else:
             no_data(ax)
-        ax.set_xlabel('Adimensionale' if key == 'exponent' else 'log₁₀(µV²/Hz)')
-        ax.set_ylabel('N. canali' if column == 0 else '')
+        ax.set_xlabel('Dimensionless' if key == 'exponent' else 'log₁₀(µV²/Hz)')
+        ax.set_ylabel('Channels' if column == 0 else '')
         ax.yaxis.set_major_locator(MaxNLocator(integer=True, nbins=4))
         ax.xaxis.set_major_locator(MaxNLocator(nbins=3))
 
@@ -318,8 +318,8 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
     symbols = {'delta': 'δ\n1–4', 'theta': 'θ\n4–8', 'alpha': 'α\n8–13', 'beta': 'β\n13–30', 'gamma': 'γ\n30–40'}
     subgrid = grid[1, 2].subgridspec(1, 2, wspace=.52)
     for column, prefix, label, color, scale, unit in [
-            (0, 'relative_power', 'Potenza relativa', blue, 100., '% del totale 1–40 Hz'),
-            (1, 'corrected_power', 'Potenza corretta', teal, 1., 'µV²')]:
+            (0, 'relative_power', 'Relative power', blue, 100., '% of total 1–40 Hz power'),
+            (1, 'corrected_power', 'Adjusted power', teal, 1., 'µV²')]:
         ax = fig.add_subplot(subgrid[0, column]);heading(ax, 'E' if column == 0 else '', label)
         finite = [metrics.get(prefix+'|'+band) for band in bands]
         present = [i for i, value in enumerate(finite) if value is not None and np.isfinite(value)]
@@ -339,56 +339,56 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
                 ax.text(i, .09, 'NA', transform=transform, ha='center', color=gray, fontweight='bold', fontsize=9)
         ax.axhline(0, color=gray, linewidth=.7)
         ax.set_xticks(range(len(bands)), [symbols[band] for band in bands], fontsize=8)
-        ax.set(xlabel='Banda [Hz]', ylabel=unit, xlim=(-.6, len(bands)-.4))
+        ax.set(xlabel='Band [Hz]', ylabel=unit, xlim=(-.6, len(bands)-.4))
 
-    ax = fig.add_subplot(grid[2, :2]);heading(ax, 'F', 'PCIst globale su 100 repliche di 100 epoche')
+    ax = fig.add_subplot(grid[2, :2]);heading(ax, 'F', 'Global PCIst across 100 replicates of 100 epochs each')
     x = np.arange(1, len(values)+1)
     mean, std = metrics['rest_pcist|mean'], metrics['rest_pcist|std']
-    ax.axhspan(mean-std, mean+std, color=INK, alpha=.10, label='Media ± DS campionaria')
+    ax.axhspan(mean-std, mean+std, color=INK, alpha=.10, label='Mean ± sample SD')
     ax.plot(x, values, color=gray, linewidth=.6, alpha=.7)
-    ax.scatter(x, values, color=INK, s=12, zorder=3, label='PCIst per replica')
+    ax.scatter(x, values, color=INK, s=12, zorder=3, label='PCIst per replicate')
     ax.axhline(mean, color=INK, linewidth=1.4)
     bottom, top = ax.get_ylim()
     ax.set_ylim(bottom, top + .21*(top-bottom))
     ax.set_xticks([1, 20, 40, 60, 80, 100])
-    ax.set(xlim=(.5, 100.5), xlabel='Replica (ordine del campionamento)', ylabel='PCIst')
-    ax.text(.015, .96, f'{dec3(mean)} ± {dec3(std)}  (media ± DS)', transform=ax.transAxes,
+    ax.set(xlim=(.5, 100.5), xlabel='Replicate in sampling order', ylabel='PCIst')
+    ax.text(.015, .96, f'{dec3(mean)} ± {dec3(std)}  (mean ± SD)', transform=ax.transAxes,
             va='top', color=INK, fontweight='bold', bbox={'facecolor':'white', 'edgecolor':'none', 'alpha':.9})
     ax.legend(loc='upper right', frameon=False, fontsize=9)
 
     ax = fig.add_subplot(grid[2, 2])
     if sweep is None:
-        heading(ax, 'G', 'Distribuzione del PCIst globale')
+        heading(ax, 'G', 'Distribution of global PCIst')
         ax.hist(values, bins=12, color=purple, alpha=.77, edgecolor='white')
-        ax.axvline(mean, color=INK, ls='--', lw=1.3, label='Media')
-        ax.set(xlabel='PCIst', ylabel='Numero di repliche')
+        ax.axvline(mean, color=INK, ls='--', lw=1.3, label='Mean')
+        ax.set(xlabel='PCIst', ylabel='Replicates')
         ax.legend(loc='upper right', frameon=False, fontsize=9)
     else:
-        heading(ax, 'G', 'PCIst globale al variare della baseline')
+        heading(ax, 'G', 'Global PCIst by baseline window')
         order = np.argsort(windows[:, 0]);starts = windows[order, 0]
         sweep_mean, sweep_std = sweep.mean(axis=0)[order], sweep.std(axis=0, ddof=1)[order]
         ax.errorbar(starts, sweep_mean, yerr=sweep_std, color=purple, marker='o', markersize=4,
-                    capsize=3, linewidth=1.3, label='Media ± DS per baseline')
-        ax.set(xlabel='Inizio baseline [ms] · fine −10 ms', ylabel='PCIst', xticks=starts)
+                    capsize=3, linewidth=1.3, label='Mean ± SD by baseline')
+        ax.set(xlabel='Baseline start [ms] · end at −10 ms', ylabel='PCIst', xticks=starts)
         ax.tick_params(axis='x', labelsize=8)
         ax.legend(loc='upper left', frameon=False, fontsize=8)
         saved_sweep = pcist['baseline_sweep']
         ax.set_ylim(min(0, ax.get_ylim()[0]) - .34 * np.max(sweep_mean + sweep_std), np.max(sweep_mean + sweep_std)*1.25)
-        ax.text(.02, .04, f"Mediane per replica  ·  {dec3(saved_sweep['mean'])} ± {dec3(saved_sweep['std'])}",
+        ax.text(.02, .04, f"Replicate medians  ·  {dec3(saved_sweep['mean'])} ± {dec3(saved_sweep['std'])}",
                 transform=ax.transAxes, fontsize=8.5, va='bottom')
-    ax = fig.add_subplot(grid[3, :2]);ax.axis('off');heading(ax, 'H', 'Misure temporali salvate')
+    ax = fig.add_subplot(grid[3, :2]);ax.axis('off');heading(ax, 'H', 'Temporal measures')
     temporal = [
-        ('Lempel–Ziv normalizzata', 'lz|mean', '—', 'Media finestre e canali · 8 s, 128 Hz'),
-        ('Mobilità di Hjorth', 'temporal|hjorth_mobility_per_s', 's⁻¹', 'Finestre di 5 s, 256 Hz'),
-        ('Complessità di Hjorth', 'temporal|hjorth_complexity', '—', 'Finestre di 5 s, 256 Hz'),
-        ('Entropia di permutazione', 'temporal|permutation_entropy_m5_delay2', '—', 'Normalizzata, m=5, ritardo=2 campioni'),
-        ('Entropia campionaria', 'temporal|sample_entropy_m2_r02', 'nats', 'm=2, tolleranza=0,2 SD'),
-        ('Decadimento ACF a 1/e', 'temporal|acf_decay_1e_s', 's', 'Primo attraversamento, interpolazione lineare'),
-        ('Variabilità robusta RMS', 'temporal|rms_robust_variability', '—', 'IQR(RMS) / [1,349 × mediana(RMS)]'),
+        ('Normalized Lempel–Ziv', 'lz|mean', '—', 'Mean across windows and channels · 8 s, 128 Hz'),
+        ('Hjorth mobility', 'temporal|hjorth_mobility_per_s', 's⁻¹', '5 s windows, 256 Hz'),
+        ('Hjorth complexity', 'temporal|hjorth_complexity', '—', '5 s windows, 256 Hz'),
+        ('Permutation entropy', 'temporal|permutation_entropy_m5_delay2', '—', 'Normalized, m=5, delay=2 samples'),
+        ('Sample entropy', 'temporal|sample_entropy_m2_r02', 'nats', 'm=2, tolerance=0.2 SD'),
+        ('ACF decay to 1/e', 'temporal|acf_decay_1e_s', 's', 'First crossing, linear interpolation'),
+        ('Robust RMS variability', 'temporal|rms_robust_variability', '—', 'IQR(RMS) / [1.349 × median(RMS)]'),
     ]
     rows = [[label, 'NA' if metrics.get(key) is None else f'{metrics[key]:.5g}', unit, definition]
             for label, key, unit, definition in temporal]
-    table = ax.table(cellText=rows, colLabels=['Misura', 'Valore', 'Unità', 'Definizione / finestra'],
+    table = ax.table(cellText=rows, colLabels=['Measure', 'Value', 'Unit', 'Definition / window'],
                      colWidths=[.29, .13, .08, .50], cellLoc='left', colLoc='left', bbox=[0, .02, 1, .95])
     table.auto_set_font_size(False);table.set_fontsize(9)
     for (row, column), cell in table.get_celld().items():
@@ -398,27 +398,27 @@ def draw_summary(result, arrays, fits, pcist_data, title_id, output, metadata, m
         elif row % 2 == 0:
             cell.set_facecolor('#f6f8fa')
 
-    ax = fig.add_subplot(grid[3, 2]);ax.axis('off');heading(ax, 'I', 'Lettura e controlli')
+    ax = fig.add_subplot(grid[3, 2]);ax.axis('off');heading(ax, 'I', 'Quality checks and interpretation')
     power_channels = spectral['power']['n_good_channels']
     notes = [
-        f"FOOOF valido su {q['fit_success']} di {len(q['channels'])} canali.",
-        f"Finestre Welch di 4 s   {q['n_windows']}" if q['n_windows'] is not None else "Finestre Welch di 4 s, sovrapposte al 50%.",
-        f"Canali bad esclusi   {len(q['excluded_bad_channels'])}",
-        f"Coppie omologhe per SX e DX   {measures['pairs']} su 13",
-        "PCIst globale calcolato su tutti i canali validi,",
-        "compresi quelli mediani e senza omologo.",
-        "I due lati condividono le stesse epoche.",
-        "La DS descrive la variabilità tra repliche",
-        "della stessa registrazione a riposo.",
-        "Gli istanti di riferimento sono artificiali.",
+        f"Valid FOOOF fits for {q['fit_success']} of {len(q['channels'])} channels.",
+        f"4 s Welch windows   {q['n_windows']}" if q['n_windows'] is not None else "4 s Welch windows with 50% overlap.",
+        f"Bad channels excluded   {len(q['excluded_bad_channels'])}",
+        f"Homologous pairs   {measures['pairs']} of 13",
+        "Global PCIst uses all valid channels,",
+        "including midline and unpaired channels.",
+        "Both sides use the same epochs.",
+        "SD measures variation across replicates",
+        "from the same resting-state recording.",
+        "Epochs align to artificial time points.",
     ]
     ax.text(0, .99, '\n'.join(notes), transform=ax.transAxes, va='top', fontsize=9.6, linespacing=1.42, color=INK)
     fig.add_artist(Line2D([.055, .975], [.105, .105], transform=fig.transFigure, color=LINE, lw=.9))
     notes = [
-        ("Spettro", "A–D usano il fit FOOOF a 128 Hz tra 1 e 40 Hz. La FFT include 512 campioni di segnale e 512 zeri. Il pannello A riporta il rapporto PSD/AP in dB."),
-        ("Potenze", f"In E, la potenza relativa usa la PSD media di {power_channels} canali e il totale tra 1 e 40 Hz. La potenza corretta integra la PSD meno il fondo aperiodico."),
-        ("PCIst", "Media e DS campionaria di 100 repliche. Ogni replica media 100 epoche da −400 a +400 ms, con centratura tra −150 e 0 ms e baseline da −150 a −10 ms."),
-        ("Confronto", "Δ equivale alla media SX meno la media DX, prima degli arrotondamenti. Un valore positivo indica una media maggiore a sinistra."),
+        ("Spectrum", "A–D use FOOOF over 1–40 Hz at 128 Hz. The FFT uses 512 signal samples and 512 zeros. A shows the PSD to aperiodic background ratio in dB."),
+        ("Band power", f"In E, relative power uses the mean PSD of {power_channels} channels and total 1–40 Hz power. Adjusted power integrates the PSD minus its aperiodic background."),
+        ("PCIst", "Mean and sample SD over 100 replicates. Each averages 100 epochs (−400 to +400 ms), centered at −150 to 0 ms with a baseline of −150 to −10 ms."),
+        ("Asymmetry", "Δ is the left mean minus the right mean before rounding. Positive values indicate a higher mean on the left."),
     ]
     for row, (title, body) in enumerate(notes):
         y = .085 - .018 * row
@@ -527,7 +527,7 @@ def render_rest61(output, *, subject_id, metrics, freqs, psd, aperiodic, channel
     output=Path(output)
     if lateral_output is not None and Path(lateral_output).resolve()==output.resolve():
         raise ValueError('Specify separate filenames for the two images')
-    meta=dict(Title=sid+' REST · Spettro e complessità', Measures=json.dumps(m,allow_nan=False),
+    meta=dict(Title=sid+' REST · Spectrum and complexity', Measures=json.dumps(m,allow_nan=False),
               PlotMethodVersion=VERSION, Spectrum=json.dumps(SPECTRUM))
     with mpl.rc_context({'font.family':'DejaVu Sans','font.size':9.5,'axes.titlesize':11,
                          'axes.labelsize':9.5,'axes.spines.top':False,'axes.spines.right':False,

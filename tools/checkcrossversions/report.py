@@ -4,13 +4,13 @@ from pathlib import Path
 from compare import SIDES,PHASES,ABS,REL
 from prepare import save
 
-LABELS={'REST':'REST','SX':'TEP sinistro','DX':'TEP destro'}
-NAMES={'raw':'Caricamento','clean':'Pulizia e detrending','ica':'Dopo ICA','final':'Segnale finale'}
+LABELS={'REST':'REST','SX':'Left TEP','DX':'Right TEP'}
+NAMES={'raw':'Loading','clean':'Cleaning and detrending','ica':'After ICA','final':'Final signal'}
 def fmt(a):
     if a is None:return '—'
-    if isinstance(a,float):return f'{a:.6g}'.replace('.',',')
-    if isinstance(a,bool):return 'sì' if a else 'no'
-    if isinstance(a,list):return ', '.join(map(fmt,a)) or 'nessuno'
+    if isinstance(a,float):return f'{a:.6g}'
+    if isinstance(a,bool):return 'yes' if a else 'no'
+    if isinstance(a,list):return ', '.join(map(fmt,a)) or 'none'
     return str(a)
 def esc(a):return html.escape(fmt(a))
 def table(keys,rows):
@@ -18,7 +18,7 @@ def table(keys,rows):
 def detail(title,body,show=False):
     return ('<details open>' if show else '<details>')+'<summary>'+esc(title)+'</summary>'+body+'</details>'
 def listing(rows):
-    return table(['Misura','Riferimento','Candidata','Δ','Esito'],[[r[x] for x in ('key','base','candidate','delta','change')] for r in rows])
+    return table(['Measure','Reference','Candidate','Δ','Result'],[[r[x] for x in ('key','base','candidate','delta','change')] for r in rows])
 def csvfile(dest,rows):
     if not rows:return
     with dest.open('w',encoding='utf-8-sig',newline='') as h:
@@ -45,69 +45,69 @@ def render(report,dest):
     dest=Path(dest)
     save(dest/'risultati.json',report)
     checks=report['checks']
-    p=['<!DOCTYPE html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confronto tra versioni TMSpath</title><style>'+CSS+'</style><main>']
-    p.append(f'<header><small>CHECKCROSSVERSIONS &nbsp; / &nbsp; {esc(report["timestamp"][:16].replace("T"," "))} &nbsp; / &nbsp; {esc(report["subject"])}</small><h1>Confronto tra versioni TMSpath</h1>')
-    mode={'head':'commit locale','working':'copia di lavoro','staged':'file selezionati per il commit'}[report['mode']]
-    p.append(f'<p>Riferimento <b>{esc(report["ref"])}</b> ({report["commit"][:10]}) · {mode} ({report["candidate"][:12]}).</p>')
+    p=['<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TMSpath version comparison</title><style>'+CSS+'</style><main>']
+    p.append(f'<header><small>CHECKCROSSVERSIONS &nbsp; / &nbsp; {esc(report["timestamp"][:16].replace("T"," "))} &nbsp; / &nbsp; {esc(report["subject"])}</small><h1>TMSpath version comparison</h1>')
+    mode={'head':'local commit','working':'working tree','staged':'staged files'}[report['mode']]
+    p.append(f'<p>Reference <b>{esc(report["ref"])}</b> ({report["commit"][:10]}) · {mode} ({report["candidate"][:12]}).</p>')
     same=all(j['signals']['raw']['identical_array'] for j in checks.values())
-    p.append('<aside><strong>'+esc(report['status'])+'</strong> · '+('I campioni caricati coincidono in tutte le coppie.' if same else 'I segnali caricati differiscono. Verificare il caricamento prima di interpretare i risultati.')+' Le variazioni richiedono una valutazione sul loro significato. Un singolo soggetto permette di verificare la riproducibilità tecnica.</aside></header>')
+    p.append('<aside><strong>'+esc(report['status'])+'</strong> · '+('Loaded samples match in all pairs.' if same else 'Loaded signals differ. Check the input stage before interpreting the results.')+' Review any differences. A single recording tests technical reproducibility only.</aside></header>')
     summary=[]
     measures=[]; phases=[]; params=[]
     for side in SIDES:
         j=checks[side];name=LABELS[side];q=j['signals']['final']
         if side=='REST':
             n=[len(v) for v in j['windows']]
-            availability=' / '.join(map(str,n))+' scartate'
+            availability=' / '.join(map(str,n))+' rejected'
         else:
-            availability=f'{q["base_shape"][0]} / {q["candidate_shape"][0]} tenute'
-        summary.append([name,NAMES.get(j['first_change'],'Nessuno'),availability,q.get('epochs_equal',fmt(q.get('seconds'))+' s' if 'seconds' in q else '—'),q.get('rmse_uv'),q.get('corr')])
-    p.append(table(['Pipeline','Primo scarto','Finestre o epoche¹','In comune','RMSE finale (µV)','r finale'],summary))
-    p.append('<p><small>¹ Riferimento / candidata. Sul REST si contano le finestre scartate. Sul TEP si contano le epoche conservate. Le differenze numeriche usano candidata meno riferimento.</small></p>')
+            availability=f'{q["base_shape"][0]} / {q["candidate_shape"][0]} retained'
+        summary.append([name,NAMES.get(j['first_change'],'None'),availability,q.get('epochs_equal',fmt(q.get('seconds'))+' s' if 'seconds' in q else '—'),q.get('rmse_uv'),q.get('corr')])
+    p.append(table(['Pipeline','First difference','Windows or epochs¹','Shared','Final RMSE (µV)','Final r'],summary))
+    p.append('<p><small>¹ Reference / candidate. Counts show rejected REST windows or retained TEP epochs. Differences are calculated as candidate minus reference.</small></p>')
     for side,j in checks.items():
         name=LABELS[side]
         p.append('<section><h2>'+esc(name)+'</h2>')
         a,b=j['ica']
-        p.append(table(['Controllo','Riferimento','Candidata'],[
-            ['Passa-alto (Hz)',*[v for v in j['highpass']]],
-            ['Canali bad',*j['bad']],['Componenti ICA totali',a['total'],b['total']],['Componenti ICA escluse',a['excluded'],b['excluded']],
-            ['Componenti ICA mantenute',a['kept'],b['kept']],['Misure nel riepilogo',*j['counts']],['Valori mancanti',*[len(v) for v in j['missing']]]]))
+        p.append(table(['Check','Reference','Candidate'],[
+            ['High-pass cutoff (Hz)',*[v for v in j['highpass']]],
+            ['Bad channels',*j['bad']],['Total ICA components',a['total'],b['total']],['Excluded ICA components',a['excluded'],b['excluded']],
+            ['Retained ICA components',a['kept'],b['kept']],['Summary measures',*j['counts']],['Missing values',*[len(v) for v in j['missing']]]]))
         if side=='REST':
-            p.append('<p>La procedura automatica conserva Brain e Other. Il confronto non riproduce le scelte manuali di revisione del singolo soggetto.</p>')
+            p.append('<p>Automated processing retains Brain and Other components. Individual manual decisions are outside the scope of this comparison.</p>')
         else:
-            p.append('<p>La procedura automatica seleziona Brain e applica il criterio sugli autovalori. Per il confronto sono attivi PCIst e frequenza naturale su entrambi i lati. FOOOF è disattivato.</p>')
+            p.append('<p>Automated processing selects Brain components and applies the eigenvalue criterion. The comparison enables PCIst and natural frequency on both sides. FOOOF is off.</p>')
         rows=[]
         for k,q in j['signals'].items():
             channels=q['n_common_channels']
-            rows.append([NAMES[k],channels,q.get('epochs_equal',q.get('seconds')),q.get('rmse_uv'),q.get('maxabs_uv'),q.get('corr'),'sì' if q['identical_array'] else 'no'])
+            rows.append([NAMES[k],channels,q.get('epochs_equal',q.get('seconds')),q.get('rmse_uv'),q.get('maxabs_uv'),q.get('corr'),'yes' if q['identical_array'] else 'no'])
             phases.append(dict(pipeline=side,stage=k,identical=q['identical_array'],n_channels=channels,n_epochs=q.get('epochs_equal'),seconds=q.get('seconds'),rmse_uv=q.get('rmse_uv'),maxabs_uv=q.get('maxabs_uv'),r=q.get('corr')))
-        p.append(table(['Fase','Canali','Secondi' if side=='REST' else 'Epoche','RMSE (µV)','Max |Δ| (µV)','r','Array identico'],rows))
+        p.append(table(['Stage','Channels','Seconds' if side=='REST' else 'Epochs','RMSE (µV)','Max |Δ| (µV)','r','Identical array'],rows))
         if side!='REST':
             q=j['signals']['final']
             if 'base_only_events' in q:
-                p.append(f'<p>Solo nel riferimento restano {len(q["base_only_events"])} eventi. Solo nella candidata ne restano {len(q["candidate_only_events"])}. Il confronto usa gli eventi condivisi.</p>')
-        p.append(detail('Scarti per canale sul segnale finale (µV)',table(['Elettrodo','RMSE'],sorted(j['signals']['final'].get('per_channel_rmse_uv',{}).items(),key=lambda z:-z[1]))))
-        for kind,title in [('defaults','Impostazioni cambiate nei notebook'),('effective','Differenze dopo le impostazioni automatiche')]:
+                p.append(f'<p>The reference alone retains {len(q["base_only_events"])} events. The candidate alone retains {len(q["candidate_only_events"])} events. The comparison uses shared events.</p>')
+        p.append(detail('Final signal differences by channel (µV)',table(['Electrode','RMSE'],sorted(j['signals']['final'].get('per_channel_rmse_uv',{}).items(),key=lambda z:-z[1]))))
+        for kind,title in [('defaults','Changes to notebook settings'),('effective','Differences after automation overrides')]:
             data=j[kind]
             params.extend(dict(pipeline=side,group=kind,parameter=k,base=v[0],candidate=v[1]) for k,v in data.items())
-            p.append(detail(title,table(['Parametro','Riferimento','Candidata'],[[k,*v] for k,v in data.items()]) if data else '<p>Nessuna variazione.</p>',kind=='effective'))
-        p.append(detail('Impostazioni fissate per la prova',table(['Parametro','Valore'],j['policy'].items())))
-        for group,title in [('diagnostic','REST con il metodo precedente su entrambi i segnali'),('native','Risultati delle due pipeline'),('sweep','PCIst per intervallo di baseline')]:
+            p.append(detail(title,table(['Parameter','Reference','Candidate'],[[k,*v] for k,v in data.items()]) if data else '<p>No changes.</p>',kind=='effective'))
+        p.append(detail('Fixed test settings',table(['Parameter','Value'],j['policy'].items())))
+        for group,title in [('diagnostic','Legacy REST method applied to both signals'),('native','Results from each pipeline'),('sweep','PCIst by baseline interval')]:
             data=j[group]
             if not data:continue
             if group=='diagnostic':
-                p.append('<p>Il controllo REST usa 12 medie tra canali e 2 PCIst calcolati sui trigger TEP. Le sigle SX e DX in questa tabella indicano i trigger. Il PCIst lateralizzato del profilo report61 usa invece coppie di elettrodi.</p>')
+                p.append('<p>The REST check uses 12 channel averages and two PCIst estimates based on TEP triggers. In this table, SX and DX indicate left and right triggers. The lateralized PCIst in report61 uses paired electrodes.</p>')
             if group=='native' and side=='REST':
-                p.append('<p>Una chiave presente in un solo riepilogo indica una diversa definizione o disponibilità. Il trattino indica un dato mancante o non confrontabile. I valori di report61 restano separati dalle misure precedenti.</p>')
+                p.append('<p>A key present in only one summary indicates a difference in definition or availability. A dash indicates missing or incomparable data. The report61 values are listed separately from legacy measures.</p>')
             measures.extend(dict(pipeline=side,group=group,**v) for v in data)
             p.append(detail(title,listing(data),group!='native' or side!='REST'))
         for i,items in enumerate(j['warnings']):
-            if items:p.append('<p><small>'+('Riferimento · ' if i==0 else 'Candidata · ')+esc(' · '.join(items))+'</small></p>')
+            if items:p.append('<p><small>'+('Reference · ' if i==0 else 'Candidate · ')+esc(' · '.join(items))+'</small></p>')
         p.append('</section>')
-    p.append('<section><h2>Interpretazione e tracciabilità</h2><p>Gli array sono confrontati integralmente tramite SHA-256. Gli indici numerici usano campioni e canali validi comuni dopo la pulizia. Per i TEP si abbinano gli eventi originali. Per il REST si escludono gli intervalli marcati bad in almeno una versione. RMSE è lo scarto quadratico medio in radice. La correlazione r usa campioni centrati per canale. I risultati delle pipeline conservano ciascuno le proprie esclusioni.</p>')
-    p.append(f'<p>Per le sole feature le tolleranze numeriche sono {ABS:g} assoluta e {REL:g} relativa. Sono soglie tecniche. Il test esegue entrambe le versioni nello stesso ambiente Python.</p>')
-    p.append(detail('File con contenuto diverso',table(['File','Riferimento','Candidata'],[[k,*[h[:12] if h else None for h in values]] for k,values in report['code_diff'].items()])))
-    p.append(detail('Versioni installate',table(['Pacchetto','Versione'],checks['REST']['env'].items())))
-    p.append('</section><footer>Uso locale · Lo storico e le motivazioni restano nella cartella privata del controllo.</footer></main></html>')
+    p.append('<section><h2>Interpretation and provenance</h2><p>The comparison uses SHA-256 for full arrays and computes numerical metrics on shared valid samples and channels after cleaning. TEP events are matched by original event ID. The REST comparison excludes intervals marked bad in either version. RMSE is the root mean square error. Correlation r uses samples centred within each channel. Each pipeline retains its own exclusions for its results.</p>')
+    p.append(f'<p>Feature comparisons use an absolute tolerance of {ABS:g} and a relative tolerance of {REL:g}. Both versions run in the same Python environment.</p>')
+    p.append(detail('Files with different content',table(['File','Reference','Candidate'],[[k,*[h[:12] if h else None for h in values]] for k,values in report['code_diff'].items()])))
+    p.append(detail('Installed versions',table(['Package','Version'],checks['REST']['env'].items())))
+    p.append('</section><footer>Local use only · History and review notes stay in the private audit folder.</footer></main></html>')
     (dest/'confronto.html').write_text('\n'.join(p),encoding='utf-8')
     csvfile(dest/'misure.csv',measures)
     csvfile(dest/'segnali.csv',phases)
