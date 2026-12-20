@@ -1828,8 +1828,17 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
         json_data["bad_channels"] = []
 
     do_auto = json_data.get("do_chan_trials_selection_automatic", False)
+    reuse = json_data.get("reuse_trial_decisions", False)
+    if reuse and do_auto:
+        raise ValueError("Choose either automatic rejection or saved decisions.")
     for key, column in (("samples", 0), ("codes", 2)):
-        json_data["trial_event_" + key] = np.asarray(events)[:, column].astype(int).tolist()
+        current = np.asarray(events)[:, column].astype(int).tolist()
+        # A failed check must not consume the saved events on a notebook retry.
+        expected = json_data.get("expected_event_" + key, json_data.get("trial_event_" + key))
+        if reuse and expected is not None and current != list(expected):
+            raise ValueError(f"Saved trial decisions refer to different event {key}.")
+        json_data["trial_event_" + key] = current
+        json_data.pop("expected_event_" + key, None)
 
     # Keep the original variance and eligibility calculation independent of display.
     json_data.pop("trial_preview", None)
@@ -1860,6 +1869,12 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
     # MNE selection contains indices into the original event array. These IDs
     # can have gaps when windows are unavailable at a recording boundary.
     available_ids = temp_epochs.selection.copy()
+    if reuse:
+        unknown = set(json_data.get("bad_channels", [])) - set(all_eeg_chans)
+        invalid = set(json_data.get("bad_trials", [])) - set(available_ids)
+        if unknown or invalid:
+            raise ValueError(f"Incompatible rejection list. Channels {sorted(unknown)}, trials {sorted(invalid)}")
+
     json_data["bad_channels"] = clean_bad_channels_list(
         json_data.get("bad_channels", []),
         all_eeg_chans
@@ -1894,22 +1909,25 @@ def clean_trials_channels(raw, events, json_data, experiment_dir, sub, seedChans
         final_bad_trials = json_data["bad_trials"]
         final_bad_channels = json_data["bad_channels"]
         temp_epochs.info["bads"] = list(final_bad_channels)
-        print("Manual trial review. Existing excluded trial IDs:", final_bad_trials)
-        view = _manual_trial_preview(
-            raw, events, temp_epochs, json_data, raw_is_broadband=raw_is_broadband
-        )
-        low, high = json_data["trial_preview"]["passband_hz"]
-        view.plot(
-            title=f"TEP trial review | {low:g}–{high:g} Hz | −0.8 to +0.8 s",
-            butterfly=False, n_epochs=5, n_channels=len(all_eeg_chans),
-            block=True, use_opengl=True, scalings=_trial_browser_scalings(json_data)
-        )
-        # MNE updates selection when the browser closes. Console output can
-        # be translated, missing, or refer to positions in a shortened list.
-        dropped = set(available_ids.tolist()) - set(view.selection.tolist())
-        final_bad_trials = sorted(set(final_bad_trials) | dropped)
-        final_bad_channels = clean_bad_channels_list(view.info["bads"], all_eeg_chans)
-        del view
+        if not reuse:
+            print("Manual trial review. Existing excluded trial IDs:", final_bad_trials)
+            view = _manual_trial_preview(
+                raw, events, temp_epochs, json_data, raw_is_broadband=raw_is_broadband
+            )
+            low, high = json_data["trial_preview"]["passband_hz"]
+            view.plot(
+                title=f"TEP trial review | {low:g}–{high:g} Hz | −0.8 to +0.8 s",
+                butterfly=False, n_epochs=5, n_channels=len(all_eeg_chans),
+                block=True, use_opengl=True, scalings=_trial_browser_scalings(json_data)
+            )
+            # MNE updates selection when the browser closes. Console output can
+            # be translated, missing, or refer to positions in a shortened list.
+            dropped = set(available_ids.tolist()) - set(view.selection.tolist())
+            final_bad_trials = sorted(set(final_bad_trials) | dropped)
+            final_bad_channels = clean_bad_channels_list(view.info["bads"], all_eeg_chans)
+            del view
+        else:
+            print("Reapplying saved trial and channel decisions.")
 
     if final_bad_trials:
         keep = ~np.isin(temp_epochs.selection, final_bad_trials)
@@ -2607,6 +2625,8 @@ def run_detrend_pipeline(epochs, json_data, sub, experiment_dir, do_plot_variabi
     with open(pkl_path, 'wb') as f:
         pickle.dump(detrendedEpochs, f)
 
+    from tep.restart import record_restart
+    record_restart(json_data, pkl_path)
     json_data['cn_detrendedEpochs'] = compute_condition_number_epochs_average(detrendedEpochs)
 
     # Optionally plot TEP variability for each channel.

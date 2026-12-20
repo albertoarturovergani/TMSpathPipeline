@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import pickle
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +14,8 @@ import mne
 import numpy as np
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+    from tep.restart import reuse_rejections
 
 
 class TrialRejectionTests(unittest.TestCase):
@@ -60,9 +63,9 @@ class TrialRejectionTests(unittest.TestCase):
             manual, saved = self.clean(dict(self.pars))
         self.assertEqual(saved["bad_trials"], [2])
         self.assertEqual(saved["retained_trial_ids"], [1, 3])
-        # Apply the same visible decisions in the narrower view.
-        with patch.object(mne.BaseEpochs, "plot", review):
-            replay, params = self.clean(dict(self.pars, trial_preview_h_freq=45))
+        restored = reuse_rejections(self.pars, self.directory / "EXAMPLE_pars.json")
+        with patch.object(mne.BaseEpochs, "plot", side_effect=AssertionError("Unexpected GUI")):
+            replay, params = self.clean(restored)
         self.assertEqual(replay.info["bads"], ["F4"])
         np.testing.assert_array_equal(replay.events, manual.events)
         np.testing.assert_array_equal(replay.get_data(copy=True), manual.get_data(copy=True))
@@ -187,6 +190,22 @@ class TrialRejectionTests(unittest.TestCase):
         kept, p = self.clean(dict(self.pars, do_chan_trials_selection_automatic=True))
         self.assertEqual(sorted(p["bad_trials"] + kept.selection.tolist()), [1, 2, 3])
         self.assertEqual(len(p["bad_trials"]), 2)
+
+    def test_retries_do_not_bypass_event_validation(self):
+        for key in ("samples", "codes"):
+            cfg = dict(self.pars, reuse_trial_decisions=True)
+            cfg["expected_event_" + key] = [9] * len(self.events)
+            for attempt in range(2):
+                with self.subTest(key=key, attempt=attempt), self.assertRaisesRegex(
+                        ValueError, "different event " + key):
+                    self.clean(cfg)
+
+    def test_reject_incompatible_events_and_missing_channels(self):
+        for changes in ({"expected_event_codes": [2]*5}, {"expected_event_samples": [1]*5},
+                        {"bad_trials": [0]}, {"bad_channels": ["UNKNOWN"]},
+                        {"bad_trials": [1, 2, 3]}, {"do_chan_trials_selection_automatic": True}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.clean(dict(self.pars, reuse_trial_decisions=True, **changes))
 
 
 class WorkflowTests(unittest.TestCase):

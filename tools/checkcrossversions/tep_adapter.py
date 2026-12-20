@@ -119,15 +119,18 @@ def run(ctx):
                    do_tep_natural_frequency=True, do_pcist=True,
                    do_fooof_features=False)
     # Always run from the isolated recording, even if a working notebook was
-    # last saved with interactive dialogs enabled.
+    # last saved with interactive dialogs, a restart PKL or rejection overrides.
     # Apply one identical routing policy to both releases. Older notebooks
     # read only the legacy side spelling and ignore the extra dialog controls.
     changes.update(hemispheric_stimulation=side, inputDir=None, input_file=None,
                    use_session_dialogs=False, open_file_gui=False,
-                   tep_show_trigger_browser=False)
+                   reuse_trial_decisions=False, tep_show_trigger_browser=False)
     for key in ("experiment_dir", "output_directory"):
         if key in pars:
             changes[key] = None
+    for name in ("restart_pkl", "restart_params", "restart_output_parent", "rejection_params"):
+        if name in ns:
+            ns[name] = None
     if "sourceData" in pars:
         changes.update(sourceData="MAYER", dataType="ASCII")
     ctx.config(defaults, changes)
