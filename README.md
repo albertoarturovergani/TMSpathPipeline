@@ -245,6 +245,24 @@ https://iopscience.iop.org/article/10.1088/1741-2552/ae668e/meta
 > *Epilepsia*. 2025;66:S567–S567.  
 > Wiley. Conference abstract.
 
+### Conference posters and abstracts
+
+#### Posters presented at IMT Lucca
+
+[Transcranial Brain Stimulation in Cognitive Neuroscience Workshop (TBS-CNW)](https://tbs-cnw.imtlucca.it/home), IMT School for Advanced Studies Lucca, Italy, 2–4 December 2026.
+
+- **TMS-EEG measures across the SCN1A-related epilepsy spectrum.** Peroni G, Vergani AA, Bruscagli C, Lionti A, Brandizzi F, Lenge M, Mazzoni A, Grippo A, Guerrini R, Balestrini S.
+- **Altered Cortical Reactivity and Oscillatory Dynamics in GRIN-Related Neurodevelopmental Disorders: A TMS–EEG Study.** Lomi F, Peroni G, Lionti A, Bruscagli C, Vergani AA, Mazzoni A, Guerrini R, Grippo A, Balestrini S.
+
+#### Draft abstracts for Lyon
+
+[7th International Brain Stimulation Conference (IBSC)](https://www.elsevier.com/en-gb/events/conferences/all/international-brain-stimulation-conference), Lyon, France, 21–24 February 2027.
+
+These citations refer to the September 2026 drafts. Acceptance is unconfirmed.
+
+- **Transcranial Magnetic Stimulation (TMS) measures across the SCN1A-related epilepsy spectrum.** Peroni G, Vergani AA, Bruscagli C, Lionti A, Brandizzi F, Lenge M, Salvestrini G, Guerrini R, Mazzoni A, Grippo A, Balestrini S.
+- **Auditory Artifact Control in Pediatric TMS-EEG: A Study Protocol Comparing Standard masking with Attention-Based Visual Engagement.** Lionti A, Peroni G, Vergani AA, Bruscagli C, Mazzoni A, Guerrini R, Grippo A, Balestrini S.
+
 ### TMSpath clinical study
 
 > **Use of Transcranial Magnetic Stimulation (TMS) as a Surrogate of Pathophysiology in Genetic Epilepsies.**  
@@ -287,6 +305,40 @@ https://clinicaltrials.gov/study/NCT07377032?cond=GRIN%20Related%20Disorders&vie
   month = {12},
   publisher = {Wiley},
   note = {Conference abstract}
+}
+
+@misc{Peroni2026LuccaSCN1A,
+  author = {Peroni, G. and Vergani, A. A. and Bruscagli, C. and Lionti, A. and Brandizzi, F. and Lenge, M. and Mazzoni, A. and Grippo, A. and Guerrini, R. and Balestrini, S.},
+  title = {{TMS-EEG measures across the SCN1A-related epilepsy spectrum}},
+  howpublished = {Poster presented at the Transcranial Brain Stimulation in Cognitive Neuroscience Workshop ({TBS-CNW})},
+  note = {{IMT} School for Advanced Studies Lucca, Italy, 2--4 December 2026},
+  month = dec,
+  year = {2026}
+}
+
+@misc{Lomi2026LuccaGRIN,
+  author = {Lomi, F. and Peroni, G. and Lionti, A. and Bruscagli, C. and Vergani, A. A. and Mazzoni, A. and Guerrini, R. and Grippo, A. and Balestrini, S.},
+  title = {{Altered Cortical Reactivity and Oscillatory Dynamics in GRIN-Related Neurodevelopmental Disorders: A TMS--EEG Study}},
+  howpublished = {Poster presented at the Transcranial Brain Stimulation in Cognitive Neuroscience Workshop ({TBS-CNW})},
+  note = {{IMT} School for Advanced Studies Lucca, Italy, 2--4 December 2026},
+  month = dec,
+  year = {2026}
+}
+
+@unpublished{PeroniIBSC2027SCN1A,
+  author = {Peroni, G. and Vergani, A. A. and Bruscagli, C. and Lionti, A. and Brandizzi, F. and Lenge, M. and Salvestrini, G. and Guerrini, R. and Mazzoni, A. and Grippo, A. and Balestrini, S.},
+  title = {{Transcranial Magnetic Stimulation (TMS) measures across the SCN1A-related epilepsy spectrum}},
+  note = {Draft abstract prepared for the 7th International Brain Stimulation Conference ({IBSC}), Lyon, France, 21--24 February 2027},
+  month = sep,
+  year = {2026}
+}
+
+@unpublished{LiontiIBSC2027AuditoryControl,
+  author = {Lionti, A. and Peroni, G. and Vergani, A. A. and Bruscagli, C. and Mazzoni, A. and Guerrini, R. and Grippo, A. and Balestrini, S.},
+  title = {{Auditory Artifact Control in Pediatric TMS-EEG: A Study Protocol Comparing Standard masking with Attention-Based Visual Engagement}},
+  note = {Draft abstract prepared for the 7th International Brain Stimulation Conference ({IBSC}), Lyon, France, 21--24 February 2027},
+  month = sep,
+  year = {2026}
 }
 
 @misc{TMSpathClinicalTrial,
