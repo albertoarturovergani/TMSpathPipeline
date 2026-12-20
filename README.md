@@ -140,6 +140,7 @@ Start Jupyter in `scripts/` and open the REST or TEP notebook there. Both notebo
 | `tep/` | TEP preprocessing and feature extraction |
 | `common/` | Shared ICA, plotting and PCIst helpers |
 | `tests/` | Automated checks |
+| [`tempNotebooks/`](scripts/tempNotebooks/) | Experimental notebooks for ICA review, group analysis and TEP animations |
 
 For older notebooks, update the imports while keeping the same aliases.
 
@@ -149,9 +150,11 @@ from tep import tmspath_utils as tmsu
 from common import tmspath_utils_adj, tmspath_pcist
 ```
 
-### TEP notebook
+### TEP and review notebooks
 
 Open [the TEP notebook](scripts/20261209_TEP_v1.ipynb) from `scripts/`. Set `mainDir` to the directory containing the subject folders, replace `SUB001` and choose `SX` or `DX`. For example, with `mainDir="../data"` and left stimulation, place `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` in `../data/SUB001/`. Use the same recording for both files.
+
+The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by Giulio Peroni opens two PyQt5 interfaces for continuous REST data. Select the directory containing the paired ASCII and EDF files and set `subject` to the filename stem, such as `SUB001REST`. First review the time segments, then the ICA components. The two JSON files are saved in the selected directory's `output/` folder. This notebook runs independently. The pipelines do not import these decisions automatically. Check channel positions and ICLabel messages before interpreting the suggested components.
 
 ### TEP defaults and outputs
 
