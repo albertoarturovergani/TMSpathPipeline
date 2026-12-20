@@ -3631,6 +3631,7 @@ def compute_pcist_baseline_sweep(
     import numpy as np
     import pandas as pd
     import matplotlib.pyplot as plt
+    from common.tmspath_pcist import pcist_baseline_windows
 
     if not bool(json_data.get("pcist_baseline_sweep",True)):
         return None,None
@@ -3685,31 +3686,16 @@ def compute_pcist_baseline_sweep(
     sweep_start_ms=max(sweep_start_ms,data_min_ms)
     sweep_end_ms=min(sweep_end_ms,data_max_ms)
 
-    latest_start_ms=sweep_end_ms-minimum_duration_ms
-
-    if sweep_start_ms>=latest_start_ms:
-        raise ValueError(
-            "Intervallo insufficiente per il baseline sweep: "
-            f"start={sweep_start_ms:.3f} ms, "
-            f"end={sweep_end_ms:.3f} ms, "
-            f"minimum_duration={minimum_duration_ms:.3f} ms."
+    # Shared with REST: include the requested bound, never overshoot it.
+    baseline_starts=np.asarray([
+        start for start,end in pcist_baseline_windows(
+            start_ms=sweep_start_ms,
+            end_ms=sweep_end_ms,
+            step_ms=step_ms,
+            min_duration_ms=minimum_duration_ms,
+            available_window_ms=(data_min_ms,data_max_ms),
         )
-
-    baseline_starts=np.arange(
-        latest_start_ms,
-        sweep_start_ms-step_ms*0.5,
-        -step_ms,
-        dtype=float
-    )
-
-    baseline_starts=np.sort(
-        np.unique(
-            np.append(
-                baseline_starts,
-                sweep_start_ms
-            )
-        )
-    )[::-1]
+    ])
 
     rows=[]
 
@@ -6968,8 +6954,8 @@ def extractFeatures(
 
     compute_standard=bool(
         json_data.get(
-            "do_standard_features",
-            True
+            "do_features_extraction",
+            json_data.get("do_standard_features", True)
         )
     )
 
@@ -9232,7 +9218,7 @@ def create_butterfly_topomap_gif(
             contours=10,
             show=False,
             time_unit="s",
-            vlim=(vmin,vmax),
+            vlim=(vmin*1e6,vmax*1e6),  # Convert EEG limits from V to µV for the topomap.
             outlines="head",
             extrapolate="head",
             sphere=sphere,

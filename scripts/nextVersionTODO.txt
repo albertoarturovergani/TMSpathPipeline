@@ -1,0 +1,5 @@
+il vmax-vmin di topolot già implementato
+
+TEP | 19 dicembre 2026
+- Chiedere a Giulio Peroni e Francesco Lomi lo script usato per la stima della Natural Frequency TEP, i parametri e un esempio di risultato per verificarne la corrispondenza con la pipeline.
+- Discutere come impostare la revisione ICA manuale in un solo punto. Conservare il comportamento attuale fino alla decisione.

@@ -436,5 +436,43 @@ class RestPcistSweepTests(unittest.TestCase):
         np.testing.assert_array_equal(raw.get_data(), before)
 
 
+class TepSharedBaselineGridTests(unittest.TestCase):
+    def test_tep_uses_shared_bounded_grid_and_preserves_fixed_response(self):
+        """Exercise the TEP wrapper, including its real CSV/JSON export, on mock PCI."""
+        import matplotlib
+        matplotlib.use("Agg", force=True)
+        from common import tmspath_pcist
+        source = MODULE.parents[1] / "tep" / "tmspath_utils.py"
+        tree = ast.parse(source.read_text(encoding="utf-8-sig"), str(source))
+        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                        and n.name == "compute_pcist_baseline_sweep")
+        ns = {}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), ns)
+        calls = []
+        def fake_pci(signal, times, full_return=False, **parameters):
+            calls.append(copy.deepcopy(parameters))
+            return abs(parameters["baseline_window"][0])/100.
+        base = dict(baseline_window=(-150., -10.), response_window=(10., 300.), k=1.2)
+        settings = {"pcist_baseline_sweep": True,
+                    "pcist_baseline_sweep_start_ms": -300., "pcist_baseline_sweep_end_ms": -10.,
+                    "pcist_baseline_sweep_step_ms": 50., "pcist_baseline_sweep_min_duration_ms": 50.}
+        with tempfile.TemporaryDirectory(prefix="tep-shared-grid-") as temporary:
+            with patch.object(tmspath_pcist, "pcist_baseline_windows", wraps=pcist_baseline_windows) as spy:
+                with redirect_stdout(io.StringIO()):
+                    frame, summary = ns[function.name](SimpleNamespace(calc_PCIst=fake_pci),
+                        np.ones((3, 205)), np.arange(-102, 103)*1000/256,
+                        base, temporary, "SYN001", settings)
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual([tuple(c["baseline_window"]) for c in calls], grid())
+            self.assertTrue(all(tuple(c["response_window"]) == (10., 300.) for c in calls))
+            self.assertEqual(frame["baseline_start_ms"].tolist(), [-60., -110., -160., -210., -260., -300.])
+            self.assertEqual(summary["n_windows_requested"], 6)
+            self.assertEqual(summary["n_windows_valid"], 6)
+            self.assertTrue(Path(summary["csv"]).is_file())
+            saved = json.loads(Path(summary["summary_json"]).read_text(encoding="utf-8"))
+            self.assertEqual(saved["n_windows_requested"], 6)
+            self.assertEqual(base["baseline_window"], (-150., -10.))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

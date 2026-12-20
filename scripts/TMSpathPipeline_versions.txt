@@ -4,5 +4,5 @@
 2026-07-31|TMSpathPipeline|1.0.3
 2026-08-30|TMSpathPipeline|1.0.4
 2026-09-01|TMSpathPipeline|1.0.5
-
-
+2026-12-19|TMSpathPipeline|1.0.6
+2026-12-19|TMSpathPipeline|1.0.7

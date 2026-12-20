@@ -149,6 +149,26 @@ from tep import tmspath_utils as tmsu
 from common import tmspath_utils_adj, tmspath_pcist
 ```
 
+### TEP notebook
+
+Open [the TEP notebook](scripts/20261209_TEP_v1.ipynb) from `scripts/`. Set `mainDir` to the directory containing the subject folders, replace `SUB001` and choose `SX` or `DX`. For example, with `mainDir="../data"` and left stimulation, place `SUB001EMISFEROSX.asc` and `SUB001EMISFEROSX.EDF` in `../data/SUB001/`. Use the same recording for both files.
+
+### TEP defaults and outputs
+
+| Setting | Behaviour when running the notebook in order |
+| --- | --- |
+| Preprocessing | Windowed detrending, 0.1 Hz high-pass and 45 Hz final low-pass. The initial epoched signal uses the MNE baseline from the start of the epoch to zero. |
+| ICA | Automatic selection is followed by the separate manual review cell. The cell sets `do_ica_manualCheck=True` immediately before ICA. |
+| Standard features | `do_features_extraction=True` exports the mean squared amplitude (µV²) and absolute integral (µV·ms) of the seed TEP over 10–300 ms by default. Direct calls to `extractFeatures` also accept the previous `do_standard_features` flag when the new key is absent. |
+| Optional measures | `do_fooof_features`, `do_pcist` and `do_tep_natural_frequency` default to `False`. Enable each required option before running its processing steps. |
+| Results | `5.Extra/FE/` holds feature summaries, `6.FOOOF/` holds channel fits and `7.pkls/` holds saved signal objects. |
+
+When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. At the default settings the starts are −60, −110, −160, −210, −260 and −300 ms. The final step stops exactly at the requested limit. Earlier code also tested −310 ms, which can change the mean and standard deviation across windows. The butterfly plot displays volts and the associated scalp maps display microvolts.
+
+### Local version history
+
+The pipelines read the last entry in [the shared version file](scripts/TMSpathPipeline_versions.txt) when writing new analysis metadata. The December 2026 runs used the internal labels 1.0.6 for the REST update and 1.0.7 for the combined working copy. These labels describe analysis metadata independently of Git tags. The REST commit `2986e21` still wrote the internal label 1.0.5. Use the commit and the stored settings together to identify a run.
+
 ## Reproducibility
 
 TMSpath stores the main parameters and outputs of each analysis in recording-specific JSON files.
