@@ -3686,16 +3686,24 @@ def compute_pcist_baseline_sweep(
     sweep_start_ms=max(sweep_start_ms,data_min_ms)
     sweep_end_ms=min(sweep_end_ms,data_max_ms)
 
-    # Shared with REST: include the requested bound, never overshoot it.
-    baseline_starts=np.asarray([
-        start for start,end in pcist_baseline_windows(
-            start_ms=sweep_start_ms,
-            end_ms=sweep_end_ms,
-            step_ms=step_ms,
-            min_duration_ms=minimum_duration_ms,
-            available_window_ms=(data_min_ms,data_max_ms),
-        )
-    ])
+    windows=pcist_baseline_windows(
+        start_ms=sweep_start_ms,
+        end_ms=sweep_end_ms,
+        step_ms=step_ms,
+        min_duration_ms=minimum_duration_ms,
+        available_window_ms=(data_min_ms,data_max_ms),
+    )
+    # The TEP notebook retains the 290 ms baseline alongside the 300 ms one.
+    # Keep extra starts within the requested range and the available data.
+    starts=[start for start,_ in windows]
+    for extra in json_data.get("pcist_baseline_sweep_extra_starts_ms", []):
+        extra=float(extra)
+        if not np.isfinite(extra):
+            raise ValueError("Gli inizi extra della baseline PCIst devono essere finiti.")
+        if sweep_start_ms <= extra <= sweep_end_ms-minimum_duration_ms:
+            if not np.any(np.isclose(starts,extra,atol=1e-9,rtol=0)):
+                starts.append(extra)
+    baseline_starts=np.asarray(sorted(starts,reverse=True))
 
     rows=[]
 
@@ -3889,6 +3897,7 @@ def compute_pcist_baseline_sweep(
         "maximum_baseline_start_ms":float(sweep_start_ms),
         "minimum_baseline_duration_ms":float(minimum_duration_ms),
         "step_ms":float(step_ms),
+        "baseline_starts_ms":baseline_starts.tolist(),
         "n_windows_requested":int(len(df_sweep)),
         "n_windows_valid":int(len(valid_df)),
         "PCIst_mean":pci_mean,
@@ -12099,6 +12108,7 @@ def init_notes(json_data,experiment_dir,sub,pipeline="TEP"):
         "rest_features_fmax":"Frequenza massima delle feature spettrali, se usata anche nella pipeline TEP.",
         "pcist_baseline_window_ms":"Finestra pre-stimolo usata da PCIst per stimare la dinamica di baseline.",
         "pcist_response_window_ms":"Finestra post-stimolo usata per calcolare PCIst.",
+        "pcist_baseline_sweep_extra_starts_ms":"Inizi aggiuntivi della baseline nello sweep PCIst TEP, in ms rispetto allo stimolo.",
         "pcist_k":"Parametro di soglia PCIst che regola il criterio di significatività delle transizioni.",
         "pcist_min_snr":"Rapporto segnale-rumore minimo richiesto per mantenere una componente.",
         "pcist_max_var":"Percentuale massima di varianza cumulativa mantenuta nella decomposizione.",

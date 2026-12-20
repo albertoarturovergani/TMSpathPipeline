@@ -166,7 +166,7 @@ The [separate review notebook](scripts/tempNotebooks/GUIs_spanrej_ICA.ipynb) by 
 | Optional measures | `do_fooof_features`, `do_pcist` and `do_tep_natural_frequency` default to `False`. Enable each required option before running its processing steps. |
 | Results | `5.Extra/FE/` holds feature summaries, `6.FOOOF/` holds channel fits and `7.pkls/` holds saved signal objects. |
 
-When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. At the default settings the starts are −60, −110, −160, −210, −260 and −300 ms. The final step stops exactly at the requested limit. Earlier code also tested −310 ms, which can change the mean and standard deviation across windows. The butterfly plot displays volts and the associated scalp maps display microvolts.
+When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline and a 10 to 300 ms response. The optional sensitivity analysis changes only the baseline start. The TEP notebook retains all seven baseline windows from v1.0.5. They start at −60, −110, −160, −210, −260, −300 and −310 ms and end at −10 ms. The additional start at −300 ms preserves the 290 ms baseline alongside the 300 ms baseline. The butterfly plot displays volts and the associated scalp maps display microvolts.
 
 ### Pipeline version
 

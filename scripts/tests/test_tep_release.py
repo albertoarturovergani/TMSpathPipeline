@@ -1,5 +1,7 @@
 """Offline TEP regression tests. No recordings or interactive windows are required."""
 import ast
+import csv
+import sys
 from contextlib import redirect_stdout
 import io
 import json
@@ -49,6 +51,42 @@ class TepNotebookTests(unittest.TestCase):
             self.assertFalse(p[key], key)
         self.assertEqual(tuple(p["pcist_baseline_window_ms"]), (-150, -10))
         self.assertEqual(tuple(p["pcist_response_window_ms"]), (10, 300))
+
+    def test_tep_sweep_retains_all_seven_historical_windows(self):
+        import matplotlib
+        matplotlib.use("Agg", force=True)
+        sweep = functions(TEP, "compute_pcist_baseline_sweep")["compute_pcist_baseline_sweep"]
+        p = self.params
+        self.assertTrue(p["pcist_baseline_sweep"])
+        base = dict(baseline_window=p["pcist_baseline_window_ms"],
+                    response_window=p["pcist_response_window_ms"])
+        expected = [-60., -110., -160., -210., -260., -300., -310.]
+        calls = []
+        def mock_pci(signal, times, **kwargs):
+            calls.append(kwargs)
+            return -kwargs["baseline_window"][0] / 100.
+
+        times = np.arange(-400., 401.)
+        for extras in (p["pcist_baseline_sweep_extra_starts_ms"], [-300, -310, -300, -350, -20]):
+            settings = dict(p, pcist_baseline_sweep_extra_starts_ms=extras)
+            calls.clear()
+            with self.subTest(extras=extras), tempfile.TemporaryDirectory() as out, \
+                    patch.object(sys, "path", [str(SCRIPTS), *sys.path]), redirect_stdout(io.StringIO()):
+                frame, summary = sweep(SimpleNamespace(calc_PCIst=mock_pci),
+                                       np.ones((3, len(times))), times, base, out, "SYN001", settings)
+                self.assertEqual([c["baseline_window"] for c in calls], [(s, -10.) for s in expected])
+                self.assertTrue(all(c["response_window"] == (10, 300) for c in calls))
+                self.assertEqual(base["baseline_window"], (-150, -10))
+                self.assertEqual(frame["baseline_duration_ms"].tolist(), [50, 100, 150, 200, 250, 290, 300])
+                with open(summary["csv"], encoding="utf-8", newline="") as stream:
+                    self.assertEqual([float(r["baseline_start_ms"]) for r in csv.DictReader(stream)], expected)
+                saved = json.loads(Path(summary["summary_json"]).read_bytes())
+                self.assertEqual(saved["baseline_starts_ms"], expected)
+                self.assertEqual(saved["n_windows_requested"], 7)
+                self.assertEqual(saved["n_windows_valid"], 7)
+                values = -np.asarray(expected) / 100.
+                self.assertAlmostEqual(saved["PCIst_mean"], np.mean(values))
+                self.assertAlmostEqual(saved["PCIst_std"], np.std(values, ddof=1))
 
     def test_manual_review_setting_at_ica(self):
         ns = {"json_data": dict(self.params)}
