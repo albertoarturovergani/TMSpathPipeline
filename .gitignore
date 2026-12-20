@@ -5,6 +5,16 @@ NOTES
 scripts/old
 /scripts/Extra/
 
+# Local planning, validation tools and test results
+/scripts/nextVersionTODO.txt
+/logs/
+/tools/
+/unitTest/
+/test/
+/tests/
+/scripts/test/
+/scripts/tests/
+
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

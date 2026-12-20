@@ -215,11 +215,4 @@ The implementations draw on the following scripts from the `ChatGPT/TMSpath` ana
 - `prepare_subject` in `work/rest_microstates_20261120/microstates.py` prepares the signal for those six measures.
 - `work/rest_pcist_pilot_20261119/pcist_windows.py` covers sampling and REST PCIst.
 
-From the repository root, with the scientific dependencies installed, run the synthetic tests below.
-
-```bash
-python -m unittest discover -s scripts/tests -p "test_rest_selected_*.py" -v
-python -m unittest discover -s scripts/tests -p "test_rest_fooof_*.py" -v
-```
-
-These tests check selection, saved outputs, formulas, counts, BAD/EDGE annotations and preservation of the input signal. The FOOOF tests also verify window weighting, separation of segments and explicit legacy mode. The tests use no participant recordings.
+The synthetic checks cover feature selection, saved outputs, formulas, counts, BAD/EDGE annotations and preservation of the input signal. FOOOF checks also cover window weighting, separation of segments and explicit legacy mode. These checks use no participant recordings.

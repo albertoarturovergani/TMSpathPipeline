@@ -139,7 +139,6 @@ Start Jupyter in `scripts/` and open the REST or TEP notebook there. Both notebo
 | `rest/` | REST preprocessing and the [61-feature profile](scripts/REST61.md) |
 | `tep/` | TEP preprocessing and feature extraction |
 | `common/` | Shared ICA, plotting and PCIst helpers |
-| `tests/` | Automated checks |
 | [`tempNotebooks/`](scripts/tempNotebooks/) | Experimental notebooks for ICA review, group analysis and TEP animations |
 
 For older notebooks, update the imports while keeping the same aliases.
@@ -185,13 +184,11 @@ When enabled, the primary PCIst calculation uses a −150 to −10 ms baseline a
 
 ### Pipeline version
 
-Release __v1.0.6__ includes the 61-feature REST profile, the TEP updates, shared modules, cross-version checks and experimental notebooks. Both pipelines read [the shared version file](scripts/TMSpathPipeline_versions.txt) when writing analysis metadata.
-
-The [archived comparison with v1.0.5](logs/checkcrossversions/2026-12-19-v1.0.5-vs-1.0.7.md) used the provisional internal label 1.0.7 before the combined release was numbered 1.0.6. Use the recorded commit and settings to identify older runs.
+Release __v1.0.6__ includes the 61-feature REST profile, the TEP updates, shared modules and experimental notebooks. Both pipelines read [the shared version file](scripts/TMSpathPipeline_versions.txt) when writing analysis metadata.
 
 ## Reproducibility
 
-Use the [manual cross-version check](tools/checkcrossversions/README.md) to compare a local Git revision with your working tree, staged files or current commit on a fixed REST and bilateral TEP recording.
+When comparing versions, use the same recording, preprocessing settings and manual exclusions. Record the Git commit alongside the analysis parameters.
 
 TMSpath stores the main parameters and outputs of each analysis in recording-specific JSON files.
 

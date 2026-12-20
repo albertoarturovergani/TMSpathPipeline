@@ -1,5 +1,0 @@
-Topographic plot limits (vmin and vmax) are already available.
-
-TEP | 19 December 2026
-- Ask Giulio Peroni and Francesco Lomi for their TEP natural frequency script, parameters and a sample result to compare with the pipeline.
-- Discuss a single control for manual ICA review. Keep the current workflow until a decision is made.
