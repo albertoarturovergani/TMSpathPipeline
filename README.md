@@ -171,6 +171,8 @@ The pipelines read the last entry in [the shared version file](scripts/TMSpathPi
 
 ## Reproducibility
 
+Use the [manual cross-version check](tools/checkcrossversions/README.md) to compare a local Git revision with your working tree, staged files or current commit on a fixed REST and bilateral TEP recording.
+
 TMSpath stores the main parameters and outputs of each analysis in recording-specific JSON files.
 
 The recorded metadata can include:
